@@ -1,5 +1,5 @@
-import Link from "next/link";
 import Dock from "@/components/dock";
+import HomeActions from "@/components/home-actions";
 import MenuBar from "@/components/menu-bar";
 import MotionBackground from "@/components/motion-background";
 
@@ -53,20 +53,7 @@ export default function Home() {
                 app, so you always know what is on the shelf and what you
                 earned.
               </p>
-              <div className="mt-4 flex flex-wrap gap-3 sm:mt-6">
-                <Link
-                  href="/register"
-                  className="rounded-lg bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow transition-colors hover:bg-teal-50 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
-                >
-                  Start free pilot
-                </Link>
-                <Link
-                  href="/login"
-                  className="rounded-lg border border-white/30 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
-                >
-                  Sign in
-                </Link>
-              </div>
+              <HomeActions />
             </div>
 
             {/* Feature list */}
