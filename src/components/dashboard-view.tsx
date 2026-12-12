@@ -18,6 +18,7 @@ import {
 } from "@/lib/business";
 import { SelectField, TextField, primaryButtonClass } from "@/components/text-field";
 import OsWindow from "@/components/os-window";
+import DashboardMetrics from "@/components/dashboard-metrics";
 
 type LoadState =
   | { status: "loading" }
@@ -211,15 +212,6 @@ function CreateBusinessForm({
   );
 }
 
-const modules = [
-  "Products and inventory",
-  "Purchases",
-  "Sales and orders",
-  "Expenses and profit",
-  "Invoices",
-  "Team and permissions",
-];
-
 function BusinessDashboard({ business, userName }: { business: Business; userName: string }) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
@@ -262,17 +254,7 @@ function BusinessDashboard({ business, userName }: { business: Business; userNam
         </div>
       </div>
 
-      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-        {modules.map((module) => (
-          <li
-            key={module}
-            className="rounded-xl border border-white/15 bg-black/20 p-4"
-          >
-            <p className="text-sm font-semibold">{module}</p>
-            <p className="mt-1 text-xs text-white/60">Coming soon</p>
-          </li>
-        ))}
-      </ul>
+      <DashboardMetrics />
     </div>
   );
 }
