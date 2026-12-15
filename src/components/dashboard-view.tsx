@@ -19,6 +19,8 @@ import {
 import { SelectField, TextField, primaryButtonClass } from "@/components/text-field";
 import OsWindow from "@/components/os-window";
 import DashboardMetrics from "@/components/dashboard-metrics";
+import DashboardNav from "@/components/dashboard-nav";
+import type { DashboardSection } from "@/lib/dashboard";
 
 type LoadState =
   | { status: "loading" }
@@ -215,6 +217,7 @@ function CreateBusinessForm({
 function BusinessDashboard({ business, userName }: { business: Business; userName: string }) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const [section, setSection] = useState<DashboardSection>("performance");
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -254,7 +257,12 @@ function BusinessDashboard({ business, userName }: { business: Business; userNam
         </div>
       </div>
 
-      <DashboardMetrics />
+      <div className="flex flex-col gap-5 md:flex-row md:gap-6">
+        <DashboardNav active={section} onSelect={setSection} />
+        <div className="min-w-0 flex-1">
+          <DashboardMetrics section={section} />
+        </div>
+      </div>
     </div>
   );
 }

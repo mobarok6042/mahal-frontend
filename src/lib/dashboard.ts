@@ -54,6 +54,16 @@ export function formatDayKey(key: string, style: "short" | "long" = "short"): st
   });
 }
 
+/** Side navigation sections, in display order. */
+export const DASHBOARD_SECTIONS = [
+  { id: "purchase", label: "Purchase center" },
+  { id: "sell", label: "Sell center" },
+  { id: "performance", label: "Performance" },
+  { id: "stocks", label: "Stocks" },
+] as const;
+
+export type DashboardSection = (typeof DASHBOARD_SECTIONS)[number]["id"];
+
 export function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString("en-US", {
     month: "short",

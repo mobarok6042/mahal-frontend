@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import PurchaseCenter from "@/components/purchase-center";
 import RevenueChart from "@/components/revenue-chart";
 import {
   fetchDashboardSummary,
   formatDateTime,
   formatMoney,
   formatQuantity,
+  type DashboardSection,
   type DashboardSummary,
 } from "@/lib/dashboard";
 
@@ -15,8 +17,11 @@ const labelClass = "text-[11px] font-semibold uppercase tracking-[0.15em] text-w
 const buttonClass =
   "rounded-lg border border-white/30 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-60";
 
-/** Essential figures for the business. Refetches keep the previous numbers on screen, dimmed. */
-export default function DashboardMetrics() {
+/**
+ * Figures for the selected dashboard section. The data loads once and stays mounted,
+ * so switching sections does not refetch. Refreshes keep the previous numbers on screen, dimmed.
+ */
+export default function DashboardMetrics({ section }: { section: DashboardSection }) {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -61,11 +66,6 @@ export default function DashboardMetrics() {
     );
   }
 
-  const { currency, today, month, stock, lowStock, recentSales, purchases, revenueByDay } = summary;
-  const margin =
-    month.revenueMinor > 0 ? `${Math.round((month.grossProfitMinor / month.revenueMinor) * 100)}% margin` : "No sales this month";
-  const hasSales = month.salesCount > 0;
-
   return (
     <div className={`flex flex-col gap-5 transition-opacity ${loading ? "opacity-60" : "opacity-100"}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -75,6 +75,21 @@ export default function DashboardMetrics() {
         </button>
       </div>
 
+      {section === "performance" ? <PerformanceSection summary={summary} /> : null}
+      {section === "sell" ? <SellSection summary={summary} /> : null}
+      {section === "stocks" ? <StocksSection summary={summary} /> : null}
+      {section === "purchase" ? <PurchaseSection summary={summary} /> : null}
+    </div>
+  );
+}
+
+function PerformanceSection({ summary }: { summary: DashboardSummary }) {
+  const { currency, today, month, revenueByDay } = summary;
+  const margin =
+    month.revenueMinor > 0 ? `${Math.round((month.grossProfitMinor / month.revenueMinor) * 100)}% margin` : "No sales this month";
+
+  return (
+    <>
       {/* The one figure this view leads with. */}
       <section aria-labelledby="today-title" className={cardClass}>
         <h2 id="today-title" className={labelClass}>
@@ -102,77 +117,114 @@ export default function DashboardMetrics() {
       <section aria-label="Revenue chart" className={cardClass}>
         <RevenueChart points={revenueByDay} currency={currency} />
       </section>
+    </>
+  );
+}
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <section aria-labelledby="stock-title" className={cardClass}>
-          <h2 id="stock-title" className={labelClass}>
-            Stock
-          </h2>
-          <p className="mt-2 text-2xl font-semibold tabular-nums">{formatMoney(stock.valueMinor, currency)}</p>
-          <p className="text-xs text-white/70">
-            {stock.productCount} active {stock.productCount === 1 ? "product" : "products"}
-          </p>
+function SellSection({ summary }: { summary: DashboardSummary }) {
+  const { currency, today, month, recentSales } = summary;
 
-          <h3 className="mt-4 flex items-center justify-between text-sm font-semibold">
-            Low stock
-            <span className="tabular-nums text-white/70">{stock.lowStockCount}</span>
-          </h3>
-          {lowStock.length === 0 ? (
-            <p className="mt-1 text-xs text-white/70">Nothing is below its reorder level.</p>
-          ) : (
-            <ul className="mt-2 flex flex-col gap-1.5">
-              {lowStock.map((item) => (
-                <li key={item.id} className="flex items-baseline justify-between gap-2 text-xs">
-                  <span className="truncate">{item.name}</span>
-                  <span className="shrink-0 tabular-nums text-amber-100">
-                    {formatQuantity(item.qtyMilli, item.unit)}
+  return (
+    <>
+      <ul className="grid grid-cols-2 gap-3">
+        <StatTile
+          label="Sales today"
+          value={formatMoney(today.revenueMinor, currency)}
+          sub={today.salesCount === 1 ? "1 sale" : `${today.salesCount} sales`}
+        />
+        <StatTile
+          label="Sales this month"
+          value={formatMoney(month.revenueMinor, currency)}
+          sub={month.salesCount === 1 ? "1 sale" : `${month.salesCount} sales`}
+        />
+      </ul>
+
+      <section aria-labelledby="recent-title" className={cardClass}>
+        <h2 id="recent-title" className={labelClass}>
+          Recent sales
+        </h2>
+        {recentSales.length === 0 ? (
+          <p className="mt-2 text-sm text-white/70">No sales yet. Completed sales will appear here.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-white/10">
+            {recentSales.map((sale) => (
+              <li key={sale.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold">{sale.invoiceNo}</span>
+                  <span className="block truncate text-xs text-white/70">
+                    {sale.customerName ?? "Walk-in"} · {formatDateTime(sale.createdAt)}
                   </span>
-                </li>
-              ))}
-              {stock.lowStockCount > lowStock.length ? (
-                <li className="text-xs text-white/70">+{stock.lowStockCount - lowStock.length} more</li>
-              ) : null}
-            </ul>
-          )}
-        </section>
+                </span>
+                <span className="shrink-0 tabular-nums">{formatMoney(sale.totalMinor, currency)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
 
-        <section aria-labelledby="recent-title" className={cardClass}>
-          <h2 id="recent-title" className={labelClass}>
-            Recent sales
-          </h2>
-          {recentSales.length === 0 ? (
-            <p className="mt-2 text-xs text-white/70">No sales yet.</p>
-          ) : (
-            <ul className="mt-2 flex flex-col gap-2">
-              {recentSales.map((sale) => (
-                <li key={sale.id} className="flex items-baseline justify-between gap-2 text-xs">
-                  <span className="min-w-0">
-                    <span className="block truncate font-semibold">{sale.invoiceNo}</span>
-                    <span className="block truncate text-white/70">
-                      {sale.customerName ?? "Walk-in"} · {formatDateTime(sale.createdAt)}
-                    </span>
-                  </span>
-                  <span className="shrink-0 tabular-nums">{formatMoney(sale.totalMinor, currency)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+function StocksSection({ summary }: { summary: DashboardSummary }) {
+  const { currency, stock, lowStock } = summary;
 
-        <section aria-labelledby="purchases-title" className={cardClass}>
-          <h2 id="purchases-title" className={labelClass}>
-            Purchases
-          </h2>
-          <p className="mt-2 text-2xl font-semibold tabular-nums">{purchases.openOrders}</p>
-          <p className="text-xs text-white/70">
-            {purchases.openOrders === 1 ? "open purchase order" : "open purchase orders"}
-          </p>
-          {!hasSales ? (
-            <p className="mt-4 text-xs text-white/70">Sales and expenses appear here once you record them.</p>
-          ) : null}
-        </section>
-      </div>
-    </div>
+  return (
+    <>
+      <ul className="grid grid-cols-2 gap-3">
+        <StatTile
+          label="Stock value"
+          value={formatMoney(stock.valueMinor, currency)}
+          sub={`${stock.productCount} active ${stock.productCount === 1 ? "product" : "products"}`}
+        />
+        <StatTile
+          label="Low stock"
+          value={String(stock.lowStockCount)}
+          sub="At or below reorder level"
+        />
+      </ul>
+
+      <section aria-labelledby="low-title" className={cardClass}>
+        <h2 id="low-title" className={labelClass}>
+          Items to reorder
+        </h2>
+        {lowStock.length === 0 ? (
+          <p className="mt-2 text-sm text-white/70">Nothing is below its reorder level.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-white/10">
+            {lowStock.map((item) => (
+              <li key={item.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
+                <span className="truncate">{item.name}</span>
+                <span className="shrink-0 tabular-nums text-amber-100">
+                  {formatQuantity(item.qtyMilli, item.unit)}
+                  <span className="text-white/60"> / reorder at {formatQuantity(item.reorderLevelMilli, item.unit)}</span>
+                </span>
+              </li>
+            ))}
+            {stock.lowStockCount > lowStock.length ? (
+              <li className="py-2 text-xs text-white/70">+{stock.lowStockCount - lowStock.length} more</li>
+            ) : null}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+function PurchaseSection({ summary }: { summary: DashboardSummary }) {
+  const { currency, purchases } = summary;
+
+  return (
+    <>
+      <ul className="grid grid-cols-2 gap-3">
+        <StatTile
+          label="Open purchase orders"
+          value={String(purchases.openOrders)}
+          sub="Awaiting delivery"
+        />
+      </ul>
+
+      <PurchaseCenter currency={currency} />
+    </>
   );
 }
 

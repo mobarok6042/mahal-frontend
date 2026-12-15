@@ -24,7 +24,7 @@ export default function OsWindow({
       <div className="flex flex-1 p-3 sm:p-6">
         <section
           aria-labelledby="window-title"
-          className={`relative m-auto w-full ${wide ? "max-w-3xl" : "max-w-md"} rounded-2xl border border-white/20 bg-white/10 shadow-2xl backdrop-blur-xl`}
+          className={`relative m-auto w-full ${wide ? "max-w-5xl" : "max-w-md"} rounded-2xl border border-white/20 bg-white/10 shadow-2xl backdrop-blur-xl`}
         >
           <header className="flex items-center gap-2 border-b border-white/15 px-4 py-2.5">
             <span aria-hidden="true" className="h-3 w-3 rounded-full bg-[#ff5f57]" />
