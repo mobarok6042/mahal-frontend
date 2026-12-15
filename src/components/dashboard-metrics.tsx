@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import PurchaseCenter from "@/components/purchase-center";
+import SaleCenter from "@/components/sale-center";
 import RevenueChart from "@/components/revenue-chart";
 import {
   fetchDashboardSummary,
@@ -122,7 +123,7 @@ function PerformanceSection({ summary }: { summary: DashboardSummary }) {
 }
 
 function SellSection({ summary }: { summary: DashboardSummary }) {
-  const { currency, today, month, recentSales } = summary;
+  const { currency, today, month } = summary;
 
   return (
     <>
@@ -139,28 +140,7 @@ function SellSection({ summary }: { summary: DashboardSummary }) {
         />
       </ul>
 
-      <section aria-labelledby="recent-title" className={cardClass}>
-        <h2 id="recent-title" className={labelClass}>
-          Recent sales
-        </h2>
-        {recentSales.length === 0 ? (
-          <p className="mt-2 text-sm text-white/70">No sales yet. Completed sales will appear here.</p>
-        ) : (
-          <ul className="mt-3 divide-y divide-white/10">
-            {recentSales.map((sale) => (
-              <li key={sale.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
-                <span className="min-w-0">
-                  <span className="block truncate font-semibold">{sale.invoiceNo}</span>
-                  <span className="block truncate text-xs text-white/70">
-                    {sale.customerName ?? "Walk-in"} · {formatDateTime(sale.createdAt)}
-                  </span>
-                </span>
-                <span className="shrink-0 tabular-nums">{formatMoney(sale.totalMinor, currency)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <SaleCenter currency={currency} />
     </>
   );
 }
