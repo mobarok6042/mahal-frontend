@@ -106,10 +106,12 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
       }
       return;
     }
+    // 502 and 503 are photo problems, and the API's message says what to do (for example, save without a photo).
+    const photoProblem = (result.status === 502 || result.status === 503) && result.error.message;
     setServerError(
       result.status === 401
         ? "Your session has ended. Sign in again."
-        : "We could not save this purchase. Try again.",
+        : photoProblem || "We could not save this purchase. Try again.",
     );
   }
 
