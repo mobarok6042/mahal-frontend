@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import ExpenseCenter from "@/components/expense-center";
 import PurchaseCenter from "@/components/purchase-center";
 import Link from "next/link";
 import RevenueChart from "@/components/revenue-chart";
@@ -12,6 +13,7 @@ import {
   type DashboardSection,
   type DashboardSummary,
 } from "@/lib/dashboard";
+import { categoryLabel } from "@/lib/expenses";
 
 const cardClass = "rounded-xl border border-white/15 bg-black/20 p-4";
 const labelClass = "text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70";
@@ -77,6 +79,7 @@ export default function DashboardMetrics({ section }: { section: DashboardSectio
       </div>
 
       {section === "performance" ? <PerformanceSection summary={summary} /> : null}
+      {section === "expenses" ? <ExpensesSection currency={summary.currency} onSaved={refresh} /> : null}
       {section === "sell" ? <SellSection summary={summary} /> : null}
       {section === "stocks" ? <StocksSection summary={summary} /> : null}
       {section === "purchase" ? <PurchaseSection summary={summary} /> : null}
@@ -115,11 +118,36 @@ function PerformanceSection({ summary }: { summary: DashboardSummary }) {
         />
       </ul>
 
+      <section aria-labelledby="performance-expenses-title" className={cardClass}>
+        <h2 id="performance-expenses-title" className={labelClass}>
+          Recent expenses
+        </h2>
+        {summary.recentExpenses.length === 0 ? (
+          <p className="mt-2 text-sm text-white/70">No expenses recorded yet. Add them in the Expenses section.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-white/10">
+            {summary.recentExpenses.map((expense) => (
+              <li key={expense.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
+                <span className="truncate">
+                  {expense.title}
+                  <span className="text-white/60"> · {categoryLabel(expense.category)}</span>
+                </span>
+                <span className="shrink-0 tabular-nums">{formatMoney(expense.amountMinor, summary.currency)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section aria-label="Revenue chart" className={cardClass}>
         <RevenueChart points={revenueByDay} currency={currency} />
       </section>
     </>
   );
+}
+
+function ExpensesSection({ currency, onSaved }: { currency: string; onSaved: () => void }) {
+  return <ExpenseCenter currency={currency} onSaved={onSaved} />;
 }
 
 function SellSection({ summary }: { summary: DashboardSummary }) {

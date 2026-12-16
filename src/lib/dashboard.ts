@@ -14,6 +14,7 @@ export type DashboardSummary = {
   stock: { valueMinor: number; productCount: number; lowStockCount: number };
   lowStock: { id: string; name: string; unit: string; qtyMilli: number; reorderLevelMilli: number }[];
   recentSales: { id: string; invoiceNo: string; customerName: string | null; totalMinor: number; createdAt: string }[];
+  recentExpenses: { id: string; title: string; category: string; amountMinor: number; businessDate: string }[];
   purchases: { openOrders: number };
   revenueByDay: { date: string; revenueMinor: number }[];
 };
@@ -58,6 +59,7 @@ export function formatDayKey(key: string, style: "short" | "long" = "short"): st
 export const DASHBOARD_SECTIONS = [
   { id: "purchase", label: "Purchase center" },
   { id: "sell", label: "Sell center" },
+  { id: "expenses", label: "Expenses" },
   { id: "performance", label: "Performance" },
   { id: "stocks", label: "Stocks" },
 ] as const;
