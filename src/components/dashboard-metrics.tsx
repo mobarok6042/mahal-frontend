@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import PurchaseCenter from "@/components/purchase-center";
-import SaleCenter from "@/components/sale-center";
+import Link from "next/link";
 import RevenueChart from "@/components/revenue-chart";
 import {
   fetchDashboardSummary,
@@ -140,7 +140,20 @@ function SellSection({ summary }: { summary: DashboardSummary }) {
         />
       </ul>
 
-      <SaleCenter currency={currency} />
+      <section aria-labelledby="sell-page-title" className={cardClass}>
+        <h2 id="sell-page-title" className={labelClass}>
+          Sell center
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-white/80">
+          Record a sale with the customer&apos;s details, the seller, the date and time, and every product sold.
+        </p>
+        <Link
+          href="/sell"
+          className="mt-4 inline-block rounded-lg bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow transition-colors hover:bg-teal-50 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+        >
+          Open sell center
+        </Link>
+      </section>
     </>
   );
 }
