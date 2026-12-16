@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { unitSchema } from "@/lib/units";
 
 /** Most products one sale can list. Matches the API. */
 export const SALE_MAX_LINES = 50;
@@ -18,7 +19,7 @@ export const saleLineSchema = z.object({
     .trim()
     .regex(/^\d{1,9}(\.\d{1,3})?$/, "Enter a quantity, up to 3 decimal places.")
     .refine((value) => Number(value) > 0, "Quantity must be more than zero."),
-  unit: z.string().trim().min(1, "Enter a unit, such as kg or pcs.").max(20, "Unit must be 20 characters or fewer."),
+  unit: unitSchema,
   unitPrice: z
     .string()
     .trim()
@@ -131,7 +132,26 @@ export type SaleRecord = {
   totalMinor: number;
 };
 
-type ApiError = { code?: string; message?: string; fields?: Record<string, string[]> };
+/**
+ * A product in the sale that is not in stock, or not in the quantity asked for. Quantities are in thousandths
+ * of `unit`, the base unit the stock is kept in (for example kgs when the sale was entered in tons).
+ */
+export type StockShortfall = {
+  name: string;
+  unit: string;
+  requestedMilli: number;
+  availableMilli: number;
+  reason: "not_in_stock" | "insufficient" | "other_unit";
+  /** For other_unit: the unit the product is kept in. */
+  keptIn?: string;
+};
+
+type ApiError = {
+  code?: string;
+  message?: string;
+  fields?: Record<string, string[]>;
+  stock?: StockShortfall[];
+};
 
 export type CreateSaleResult =
   | { ok: true; sale: SaleRecord }

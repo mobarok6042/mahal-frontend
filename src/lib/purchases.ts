@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { unitSchema } from "@/lib/units";
 
 /** Photo limit before encoding. Base64 adds about a third, which stays under the API's limit. */
 export const PHOTO_MAX_BYTES = 500 * 1024;
@@ -11,7 +12,7 @@ export const purchaseFormSchema = z.object({
     .trim()
     .regex(/^\d{1,9}(\.\d{1,3})?$/, "Enter a quantity, up to 3 decimal places.")
     .refine((value) => Number(value) > 0, "Quantity must be more than zero."),
-  unit: z.string().trim().min(1, "Enter a unit, such as kg or pcs.").max(20, "Unit must be 20 characters or fewer."),
+  unit: unitSchema,
   unitPrice: z
     .string()
     .trim()

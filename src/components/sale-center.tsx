@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ComponentPropsWithRef } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentPropsWithRef } from "react";
+import { createPortal } from "react-dom";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TextField, inputClass, primaryButtonClass } from "@/components/text-field";
 import { businessTypeLabel, type Business } from "@/lib/business";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
+import { UNIT_NOTE, UNIT_OPTIONS } from "@/lib/units";
 import {
   SALE_MAX_LINES,
   createSale,
@@ -18,6 +20,7 @@ import {
   saleTotalsMinor,
   type SaleFormValues,
   type SaleRecord,
+  type StockShortfall,
 } from "@/lib/sales";
 
 const cardClass = "rounded-xl border border-white/15 bg-black/20 p-4";
@@ -55,6 +58,8 @@ export default function SaleCenter({ business }: { business: Business }) {
   const [recent, setRecent] = useState<SaleRecord[] | null>(null);
   const [recentFailed, setRecentFailed] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [stockAlert, setStockAlert] = useState<StockShortfall[] | null>(null);
+  const closeStockAlert = useCallback(() => setStockAlert(null), []);
 
   const {
     register,
@@ -119,6 +124,12 @@ export default function SaleCenter({ business }: { business: Business }) {
       setReceipt(result.sale);
       reset(emptyForm(values.sellerName, values.vatPercent));
       loadRecent();
+      return;
+    }
+
+    // Nothing was saved. Keep the form as it is so the seller can change the quantities.
+    if (result.status === 409 && result.error.code === "INSUFFICIENT_STOCK") {
+      setStockAlert(result.error.stock ?? []);
       return;
     }
 
@@ -220,6 +231,7 @@ export default function SaleCenter({ business }: { business: Business }) {
 
           <fieldset className="flex flex-col gap-3">
             <legend className="mb-1 text-xs font-semibold text-white/80">Products</legend>
+            <p className="-mt-2 text-xs text-white/60">{UNIT_NOTE}</p>
 
             <div
               aria-hidden="true"
@@ -248,9 +260,9 @@ export default function SaleCenter({ business }: { business: Business }) {
                   error={errors.items?.[index]?.quantity?.message}
                   {...register(`items.${index}.quantity`)}
                 />
-                <LineInput
+                <LineSelect
                   ariaLabel={`Product ${index + 1} unit`}
-                  placeholder="Unit"
+                  options={UNIT_OPTIONS}
                   error={errors.items?.[index]?.unit?.message}
                   {...register(`items.${index}.unit`)}
                 />
@@ -407,8 +419,76 @@ export default function SaleCenter({ business }: { business: Business }) {
         )}
       </section>
 
+      {stockAlert ? <StockAlert shortfalls={stockAlert} onClose={closeStockAlert} /> : null}
+
       {invoiceSale ? <Invoice sale={invoiceSale} business={business} /> : null}
     </div>
+  );
+}
+
+/**
+ * Centred alert for a sale that cannot go through because of stock. It is a modal dialog, so the screen
+ * is dimmed and focus stays in it until the seller closes it with OK or Escape.
+ * Rendered in a portal so no parent transform can move it off-centre.
+ */
+function StockAlert({ shortfalls, onClose }: { shortfalls: StockShortfall[]; onClose: () => void }) {
+  const okRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    okRef.current?.focus();
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="stock-alert-title"
+        aria-describedby="stock-alert-text"
+        className="w-full max-w-md rounded-2xl border border-amber-300/50 bg-slate-900 p-6 text-white shadow-2xl"
+      >
+        <h2 id="stock-alert-title" className="text-lg font-semibold">
+          Not enough stock
+        </h2>
+        <p id="stock-alert-text" className="mt-1 text-sm text-white/80">
+          These products cannot be sold in this quantity. The sale was not saved.
+        </p>
+        <ul className="mt-4 flex max-h-64 flex-col gap-2 overflow-y-auto">
+          {shortfalls.map((item, index) => (
+            <li
+              key={`${item.name}-${item.unit}-${index}`}
+              className="rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm"
+            >
+              <span className="font-semibold">{item.name}</span>
+              <span className="text-white/70"> ({item.unit})</span>
+              <span className="block text-white/85">
+                {item.reason === "not_in_stock"
+                  ? "Not in stock"
+                  : item.reason === "other_unit"
+                    ? `Kept in ${item.keptIn ?? "another unit"}, not ${item.unit}`
+                    : `Only ${formatQuantity(item.availableMilli, item.unit)} in stock, ${formatQuantity(item.requestedMilli, item.unit)} asked for`}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-6 flex justify-end">
+          <button
+            ref={okRef}
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-white px-5 py-2 text-sm font-semibold text-slate-900 shadow transition-colors hover:bg-teal-50 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+          >
+            OK
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -426,6 +506,39 @@ function LineInput({
         className={`${inputClass} py-1.5`}
         {...inputProps}
       />
+      {error ? <p className="text-xs text-amber-200">{error}</p> : null}
+    </div>
+  );
+}
+
+/** Unit dropdown for one product row. Starts on a placeholder so a unit must be chosen. */
+function LineSelect({
+  ariaLabel,
+  error,
+  options,
+  ...selectProps
+}: ComponentPropsWithRef<"select"> & {
+  ariaLabel: string;
+  error?: string;
+  options: readonly { value: string; label: string }[];
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <select
+        aria-label={ariaLabel}
+        aria-invalid={error ? true : undefined}
+        className={`${inputClass} py-1.5`}
+        {...selectProps}
+      >
+        <option value="" disabled>
+          Unit
+        </option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
       {error ? <p className="text-xs text-amber-200">{error}</p> : null}
     </div>
   );

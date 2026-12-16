@@ -4,8 +4,9 @@ import Image from "next/image";
 import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { TextField, primaryButtonClass } from "@/components/text-field";
+import { SelectField, TextField, primaryButtonClass } from "@/components/text-field";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
+import { UNIT_NOTE, UNIT_OPTIONS } from "@/lib/units";
 import {
   PHOTO_MAX_BYTES,
   PHOTO_TYPES,
@@ -19,7 +20,6 @@ import {
 
 const cardClass = "rounded-xl border border-white/15 bg-black/20 p-4";
 const labelClass = "text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70";
-const UNIT_SUGGESTIONS = ["kg", "g", "L", "ml", "pcs", "dozen", "box", "pack"];
 
 /** Today's date in the same UTC day the dashboard uses for business dates. */
 function todayKey(): string {
@@ -147,22 +147,14 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
             error={errors.quantity?.message}
             {...register("quantity")}
           />
-          <div className="flex flex-col gap-1.5">
-            <TextField
-              id="purchase-unit"
-              label="Unit"
-              list="purchase-units"
-              autoComplete="off"
-              placeholder="kg, pcs, dozen…"
-              error={errors.unit?.message}
-              {...register("unit")}
-            />
-            <datalist id="purchase-units">
-              {UNIT_SUGGESTIONS.map((unit) => (
-                <option key={unit} value={unit} />
-              ))}
-            </datalist>
-          </div>
+          <SelectField
+            id="purchase-unit"
+            label="Unit"
+            placeholder="Choose a unit"
+            options={UNIT_OPTIONS}
+            error={errors.unit?.message}
+            {...register("unit")}
+          />
           <TextField
             id="purchase-price"
             label={`Price per unit (${currency})`}
@@ -178,6 +170,7 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
             error={errors.date?.message}
             {...register("date")}
           />
+          <p className="text-xs text-white/60 md:col-span-2">{UNIT_NOTE}</p>
 
           <div className="flex flex-col gap-1.5 md:col-span-2">
             <label htmlFor="purchase-photo" className="text-xs font-medium text-white/80">
