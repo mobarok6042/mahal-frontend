@@ -4,6 +4,13 @@ import { z } from "zod";
 export const SALE_MAX_LINES = 50;
 const PHONE_PATTERN = /^\+?[\d\s()-]{6,25}$/;
 
+/** VAT rate as a percentage, up to two decimal places. Matches the API. */
+export const vatPercentSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,3}(\.\d{1,2})?$/, "Enter a VAT rate from 0 to 100, up to 2 decimal places.")
+  .refine((value) => Number(value) <= 100, "VAT cannot be more than 100%.");
+
 export const saleLineSchema = z.object({
   name: z.string().trim().min(1, "Enter the product name.").max(120, "Product name must be 120 characters or fewer."),
   quantity: z
@@ -27,6 +34,7 @@ export const saleFormSchema = z.object({
   sellerName: z.string().trim().min(1, "Enter the seller's name.").max(120, "Seller name must be 120 characters or fewer."),
   soldDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date."),
   soldTime: z.string().regex(/^\d{2}:\d{2}$/, "Enter a valid time."),
+  vatPercent: vatPercentSchema,
   items: z
     .array(saleLineSchema)
     .min(1, "Add at least one product.")
@@ -43,6 +51,44 @@ export function saleLineTotalMinor(quantity: string, unitPrice: string): number 
   const quantityMilli = Math.round(Number(quantity) * 1000);
   const unitPriceMinor = Math.round(Number(unitPrice) * 100);
   return Math.round((quantityMilli * unitPriceMinor) / 1000);
+}
+
+/**
+ * Subtotal, VAT and total in cents, with the same rounding as the API.
+ * An invalid VAT rate counts as 0 while the user is still typing.
+ */
+export function saleTotalsMinor(items: { quantity: string; unitPrice: string }[], vatPercent: string) {
+  const subtotalMinor = items.reduce(
+    (sum, item) => sum + saleLineTotalMinor(item.quantity, item.unitPrice),
+    0,
+  );
+  const vatBasisPoints = vatPercentSchema.safeParse(vatPercent).success
+    ? Math.round(Number(vatPercent) * 100)
+    : 0;
+  const vatMinor = Math.round((subtotalMinor * vatBasisPoints) / 10000);
+  return { subtotalMinor, vatBasisPoints, vatMinor, totalMinor: subtotalMinor + vatMinor };
+}
+
+const SELLER_KEY = (businessId: string) => `mahal:seller-name:${businessId}`;
+
+/** The seller name last used for this business on this device, or "" if none. */
+export function rememberedSellerName(businessId: string): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(SELLER_KEY(businessId)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Keeps the seller name for the next sale. If storage is unavailable, the name is simply not kept. */
+export function rememberSellerName(businessId: string, sellerName: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SELLER_KEY(businessId), sellerName);
+  } catch {
+    // Storage is unavailable (for example in private browsing); nothing to do.
+  }
 }
 
 /** Local date and time from the form, as an ISO timestamp the API can store. Null if they do not make a valid moment. */
@@ -78,6 +124,10 @@ export type SaleRecord = {
   customerPhone: string | null;
   sellerName: string;
   items: SaleItemRecord[];
+  subtotalMinor: number;
+  /** VAT rate as a percentage, for example 15. */
+  vatPercent: number;
+  vatMinor: number;
   totalMinor: number;
 };
 
@@ -110,6 +160,7 @@ export async function createSale(values: SaleFormValues): Promise<CreateSaleResu
       customerPhone: values.customerPhone,
       sellerName: values.sellerName,
       soldAt,
+      vatPercent: values.vatPercent,
       items: values.items,
     }),
   });

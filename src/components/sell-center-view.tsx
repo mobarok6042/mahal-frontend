@@ -90,7 +90,7 @@ export default function SellCenterView() {
           </Link>
         </header>
 
-        <SaleCenter currency={business.currency} />
+        <SaleCenter business={business} />
       </div>
     </OsWindow>
   );

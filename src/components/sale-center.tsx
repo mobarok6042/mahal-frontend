@@ -4,14 +4,18 @@ import { useEffect, useState, type ComponentPropsWithRef } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TextField, inputClass, primaryButtonClass } from "@/components/text-field";
+import { businessTypeLabel, type Business } from "@/lib/business";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
 import {
   SALE_MAX_LINES,
   createSale,
   fetchSales,
   nowLocalDateTime,
+  rememberSellerName,
+  rememberedSellerName,
   saleFormSchema,
   saleLineTotalMinor,
+  saleTotalsMinor,
   type SaleFormValues,
   type SaleRecord,
 } from "@/lib/sales";
@@ -20,10 +24,13 @@ const cardClass = "rounded-xl border border-white/15 bg-black/20 p-4";
 const labelClass = "text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70";
 /** Product row layout: name, quantity, unit, unit price, line total, remove. Columns stack on small screens. */
 const LINE_GRID = "md:grid-cols-[minmax(0,2.4fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto]";
+const smallButtonClass =
+  "rounded-lg border border-white/30 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-40";
 
 const EMPTY_LINE = { name: "", quantity: "", unit: "", unitPrice: "" };
 
-function emptyForm(sellerName = ""): SaleFormValues {
+/** A blank form. The seller name and VAT rate carry over from the previous sale. */
+function emptyForm(sellerName = "", vatPercent = "0"): SaleFormValues {
   const { date, time } = nowLocalDateTime();
   return {
     customerName: "",
@@ -31,6 +38,7 @@ function emptyForm(sellerName = ""): SaleFormValues {
     sellerName,
     soldDate: date,
     soldTime: time,
+    vatPercent,
     items: [{ ...EMPTY_LINE }],
   };
 }
@@ -40,8 +48,10 @@ function countLabel(count: number, singular: string, plural: string): string {
 }
 
 /** Point-of-sale form: customer, sale details and products, then a receipt after saving. */
-export default function SaleCenter({ currency }: { currency: string }) {
+export default function SaleCenter({ business }: { business: Business }) {
+  const currency = business.currency;
   const [receipt, setReceipt] = useState<SaleRecord | null>(null);
+  const [invoiceSale, setInvoiceSale] = useState<SaleRecord | null>(null);
   const [recent, setRecent] = useState<SaleRecord[] | null>(null);
   const [recentFailed, setRecentFailed] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -56,13 +66,14 @@ export default function SaleCenter({ currency }: { currency: string }) {
     formState: { errors, isSubmitting },
   } = useForm<SaleFormValues>({
     resolver: zodResolver(saleFormSchema),
-    defaultValues: emptyForm(),
+    defaultValues: emptyForm(rememberedSellerName(business.id)),
   });
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
   const lines = useWatch({ control, name: "items" }) ?? [];
-  const totalMinor = lines.reduce(
-    (sum, line) => sum + saleLineTotalMinor(line?.quantity ?? "", line?.unitPrice ?? ""),
-    0,
+  const vatPercent = useWatch({ control, name: "vatPercent" }) ?? "0";
+  const totals = saleTotalsMinor(
+    lines.map((line) => ({ quantity: line?.quantity ?? "", unitPrice: line?.unitPrice ?? "" })),
+    vatPercent,
   );
   const itemsError = errors.items?.message ?? errors.items?.root?.message;
 
@@ -80,6 +91,13 @@ export default function SaleCenter({ currency }: { currency: string }) {
     };
   }, []);
 
+  // Opens the print dialog once the invoice is on the page.
+  useEffect(() => {
+    if (!invoiceSale) return;
+    const timer = window.setTimeout(() => window.print(), 100);
+    return () => window.clearTimeout(timer);
+  }, [invoiceSale]);
+
   function loadRecent() {
     setRecentFailed(false);
     fetchSales()
@@ -87,13 +105,19 @@ export default function SaleCenter({ currency }: { currency: string }) {
       .catch(() => setRecentFailed(true));
   }
 
+  function printInvoice(sale: SaleRecord) {
+    // A new object each time, so printing the same sale again still triggers the print dialog.
+    setInvoiceSale({ ...sale });
+  }
+
   async function onSubmit(values: SaleFormValues) {
     setServerError(null);
     const result = await createSale(values);
 
     if (result.ok) {
+      rememberSellerName(business.id, values.sellerName);
       setReceipt(result.sale);
-      reset(emptyForm(values.sellerName));
+      reset(emptyForm(values.sellerName, values.vatPercent));
       loadRecent();
       return;
     }
@@ -105,7 +129,9 @@ export default function SaleCenter({ currency }: { currency: string }) {
         } else if (field === "items") {
           setError("items", { message: messages[0] });
         } else {
-          setError(field as "customerName" | "customerPhone" | "sellerName", { message: messages[0] });
+          setError(field as "customerName" | "customerPhone" | "sellerName" | "vatPercent", {
+            message: messages[0],
+          });
         }
       }
       return;
@@ -119,7 +145,14 @@ export default function SaleCenter({ currency }: { currency: string }) {
 
   return (
     <div className="flex flex-col gap-5">
-      {receipt ? <Receipt sale={receipt} currency={currency} onNewSale={() => setReceipt(null)} /> : null}
+      {receipt ? (
+        <Receipt
+          sale={receipt}
+          currency={currency}
+          onNewSale={() => setReceipt(null)}
+          onPrint={() => printInvoice(receipt)}
+        />
+      ) : null}
 
       <section aria-labelledby="new-sale-title" className={cardClass}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -180,6 +213,9 @@ export default function SaleCenter({ currency }: { currency: string }) {
               error={errors.soldTime?.message}
               {...register("soldTime")}
             />
+            <p className="col-span-full -mt-2 text-xs text-white/60">
+              The seller&apos;s name is kept on this device for the next sale. Change it when someone else is serving.
+            </p>
           </fieldset>
 
           <fieldset className="flex flex-col gap-3">
@@ -254,31 +290,60 @@ export default function SaleCenter({ currency }: { currency: string }) {
                 type="button"
                 onClick={() => append({ ...EMPTY_LINE })}
                 disabled={fields.length >= SALE_MAX_LINES}
-                className="rounded-lg border border-white/30 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-40"
+                className={smallButtonClass}
               >
                 Add product
               </button>
             </div>
           </fieldset>
 
-          <div className="flex flex-col gap-4 border-t border-white/15 pt-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-xs text-white/70">{countLabel(fields.length, "product", "products")}</p>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70">Total</p>
-              <p className="text-3xl font-semibold tabular-nums">{formatMoney(totalMinor, currency)}</p>
+          <div className="flex flex-col gap-4 border-t border-white/15 pt-4">
+            <div className="flex flex-col gap-2 sm:ml-auto sm:w-80">
+              <TotalRow label="Subtotal" value={formatMoney(totals.subtotalMinor, currency)} />
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <label htmlFor="sale-vat" className="text-white/80">
+                  VAT rate (%)
+                </label>
+                <input
+                  id="sale-vat"
+                  inputMode="decimal"
+                  placeholder="0"
+                  aria-invalid={errors.vatPercent ? true : undefined}
+                  aria-describedby={errors.vatPercent ? "sale-vat-error" : undefined}
+                  className={`${inputClass} w-28 py-1 text-right`}
+                  {...register("vatPercent")}
+                />
+              </div>
+              {errors.vatPercent?.message ? (
+                <p id="sale-vat-error" role="alert" className="text-right text-xs text-amber-200">
+                  {errors.vatPercent.message}
+                </p>
+              ) : null}
+              <TotalRow
+                label={`VAT (${Number(vatPercent) || 0}%)`}
+                value={formatMoney(totals.vatMinor, currency)}
+              />
+              <div className="mt-1 flex items-baseline justify-between gap-3 border-t border-white/15 pt-2">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70">Total</span>
+                <span className="text-3xl font-semibold tabular-nums">{formatMoney(totals.totalMinor, currency)}</span>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => reset(emptyForm(getValues("sellerName")))}
-                disabled={isSubmitting}
-                className="rounded-lg border border-white/30 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-60"
-              >
-                Clear
-              </button>
-              <button type="submit" disabled={isSubmitting} className={`${primaryButtonClass} sm:w-auto`}>
-                {isSubmitting ? "Saving…" : "Complete sale"}
-              </button>
+
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-white/70">{countLabel(fields.length, "product", "products")}</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => reset(emptyForm(getValues("sellerName"), getValues("vatPercent")))}
+                  disabled={isSubmitting}
+                  className="rounded-lg border border-white/30 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-60"
+                >
+                  Clear
+                </button>
+                <button type="submit" disabled={isSubmitting} className={`${primaryButtonClass} sm:w-auto`}>
+                  {isSubmitting ? "Saving…" : "Complete sale"}
+                </button>
+              </div>
             </div>
           </div>
         </form>
@@ -306,6 +371,9 @@ export default function SaleCenter({ currency }: { currency: string }) {
                   <th scope="col" className="py-2 font-medium">Seller</th>
                   <th scope="col" className="py-2 font-medium">Sold</th>
                   <th scope="col" className="py-2 text-right font-medium">Total</th>
+                  <th scope="col" className="py-2 text-right font-medium">
+                    <span className="sr-only">Invoice</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -321,6 +389,16 @@ export default function SaleCenter({ currency }: { currency: string }) {
                       </span>
                     </td>
                     <td className="py-2 text-right tabular-nums">{formatMoney(sale.totalMinor, currency)}</td>
+                    <td className="py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => printInvoice(sale)}
+                        aria-label={`Print invoice ${sale.invoiceNo}`}
+                        className={smallButtonClass}
+                      >
+                        Print
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -328,6 +406,8 @@ export default function SaleCenter({ currency }: { currency: string }) {
           </div>
         )}
       </section>
+
+      {invoiceSale ? <Invoice sale={invoiceSale} business={business} /> : null}
     </div>
   );
 }
@@ -351,14 +431,25 @@ function LineInput({
   );
 }
 
+function TotalRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-sm">
+      <span className="text-white/80">{label}</span>
+      <span className="tabular-nums">{value}</span>
+    </div>
+  );
+}
+
 function Receipt({
   sale,
   currency,
   onNewSale,
+  onPrint,
 }: {
   sale: SaleRecord;
   currency: string;
   onNewSale: () => void;
+  onPrint: () => void;
 }) {
   return (
     <section aria-labelledby="receipt-title" className="rounded-xl border border-teal-300/40 bg-teal-400/10 p-5">
@@ -370,13 +461,18 @@ function Receipt({
           </h2>
           <p className="mt-1 text-sm text-white/80">{formatDateTime(sale.soldAt)}</p>
         </div>
-        <button
-          type="button"
-          onClick={onNewSale}
-          className="rounded-lg border border-white/30 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
-        >
-          New sale
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={onPrint} className={`${primaryButtonClass} sm:w-auto`}>
+            Print invoice
+          </button>
+          <button
+            type="button"
+            onClick={onNewSale}
+            className="rounded-lg border border-white/30 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+          >
+            New sale
+          </button>
+        </div>
       </div>
 
       <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
@@ -417,15 +513,106 @@ function Receipt({
         </tbody>
         <tfoot>
           <tr>
-            <th scope="row" colSpan={3} className="pt-3 text-right text-sm font-semibold">
+            <th scope="row" colSpan={3} className="pt-3 text-right text-sm font-normal text-white/80">
+              Subtotal
+            </th>
+            <td className="pt-3 text-right tabular-nums">{formatMoney(sale.subtotalMinor, currency)}</td>
+          </tr>
+          <tr>
+            <th scope="row" colSpan={3} className="text-right text-sm font-normal text-white/80">
+              VAT ({sale.vatPercent}%)
+            </th>
+            <td className="text-right tabular-nums">{formatMoney(sale.vatMinor, currency)}</td>
+          </tr>
+          <tr>
+            <th scope="row" colSpan={3} className="pt-2 text-right text-sm font-semibold">
               Total
             </th>
-            <td className="pt-3 text-right text-lg font-semibold tabular-nums">
+            <td className="pt-2 text-right text-lg font-semibold tabular-nums">
               {formatMoney(sale.totalMinor, currency)}
             </td>
           </tr>
         </tfoot>
       </table>
     </section>
+  );
+}
+
+/**
+ * Printable invoice. Hidden on screen; the print styles in globals.css show only this block when printing.
+ * Colours are fixed to black on white so the invoice prints cleanly on paper.
+ */
+function Invoice({ sale, business }: { sale: SaleRecord; business: Business }) {
+  const currency = business.currency;
+  return (
+    <div id="invoice-print" className="hidden bg-white p-8 text-sm text-black print:block">
+      <header className="flex items-start justify-between gap-6 border-b border-black pb-4">
+        <div>
+          <p className="text-xl font-bold">{business.name}</p>
+          <p>{businessTypeLabel(business.type)}</p>
+          {business.address ? <p>{business.address}</p> : null}
+          {business.phone ? <p>{business.phone}</p> : null}
+        </div>
+        <div className="text-right">
+          <p className="text-2xl font-bold tracking-wide">INVOICE</p>
+          <p>No. {sale.invoiceNo}</p>
+          <p>{formatDateTime(sale.soldAt)}</p>
+        </div>
+      </header>
+
+      <div className="mt-4 grid grid-cols-2 gap-4">
+        <div>
+          <p className="font-semibold">Bill to</p>
+          <p>{sale.customerName}</p>
+          {sale.customerPhone ? <p>{sale.customerPhone}</p> : null}
+        </div>
+        <div className="text-right">
+          <p className="font-semibold">Served by</p>
+          <p>{sale.sellerName}</p>
+        </div>
+      </div>
+
+      <table className="mt-6 w-full border-collapse">
+        <thead>
+          <tr className="border-b border-black text-left">
+            <th scope="col" className="py-1 font-semibold">#</th>
+            <th scope="col" className="py-1 font-semibold">Product</th>
+            <th scope="col" className="py-1 text-right font-semibold">Qty</th>
+            <th scope="col" className="py-1 text-right font-semibold">Unit price</th>
+            <th scope="col" className="py-1 text-right font-semibold">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sale.items.map((item, index) => (
+            <tr key={`${item.name}-${index}`} className="border-b border-black/20">
+              <td className="py-1">{index + 1}</td>
+              <td className="py-1">{item.name}</td>
+              <td className="py-1 text-right">{formatQuantity(item.quantityMilli, item.unit)}</td>
+              <td className="py-1 text-right">
+                {formatMoney(item.unitPriceMinor, currency)} / {item.unit}
+              </td>
+              <td className="py-1 text-right">{formatMoney(item.lineTotalMinor, currency)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <div className="ml-auto mt-4 w-64 space-y-1">
+        <div className="flex justify-between">
+          <span>Subtotal</span>
+          <span>{formatMoney(sale.subtotalMinor, currency)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>VAT ({sale.vatPercent}%)</span>
+          <span>{formatMoney(sale.vatMinor, currency)}</span>
+        </div>
+        <div className="flex justify-between border-t border-black pt-1 text-base font-bold">
+          <span>Total</span>
+          <span>{formatMoney(sale.totalMinor, currency)}</span>
+        </div>
+      </div>
+
+      <p className="mt-10 text-center text-xs">Thank you for your purchase.</p>
+    </div>
   );
 }
