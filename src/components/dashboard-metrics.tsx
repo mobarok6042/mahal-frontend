@@ -3,17 +3,20 @@
 import { useEffect, useState, type ReactNode } from "react";
 import ExpenseCenter from "@/components/expense-center";
 import PurchaseCenter from "@/components/purchase-center";
+import Image from "next/image";
 import Link from "next/link";
 import RevenueChart from "@/components/revenue-chart";
 import {
   fetchDashboardSummary,
   formatDateTime,
+  formatDayKey,
   formatMoney,
   formatQuantity,
   type DashboardSection,
   type DashboardSummary,
 } from "@/lib/dashboard";
 import { categoryLabel } from "@/lib/expenses";
+import { fetchGoods, type GoodsItem } from "@/lib/goods";
 
 const cardClass = "rounded-xl border border-white/15 bg-black/20 p-4";
 const labelClass = "text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70";
@@ -227,7 +230,113 @@ function StocksSection({ summary }: { summary: DashboardSummary }) {
           </ul>
         )}
       </section>
+
+      <GoodsTable currency={currency} />
     </>
+  );
+}
+
+/**
+ * Every good the business has bought: its photo and name, when it was last bought and at what price,
+ * how much has been bought in all, and how much is left.
+ */
+function GoodsTable({ currency }: { currency: string }) {
+  const [goods, setGoods] = useState<GoodsItem[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchGoods()
+      .then((list) => {
+        if (!cancelled) setGoods(list);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <section aria-labelledby="goods-title" className={cardClass}>
+      <h2 id="goods-title" className={labelClass}>
+        All goods
+      </h2>
+      {failed ? (
+        <p role="alert" className="mt-2 text-sm text-amber-100">
+          Could not load your goods.
+        </p>
+      ) : goods === null ? (
+        <p className="mt-2 text-sm text-white/70">Loading goods…</p>
+      ) : goods.length === 0 ? (
+        <p className="mt-2 text-sm text-white/70">Nothing bought yet. Record a purchase to see it here.</p>
+      ) : (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-160 border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-white/15 text-[11px] uppercase tracking-wide text-white/60">
+                <th scope="col" className="py-2 font-medium">
+                  <span className="sr-only">Photo</span>
+                </th>
+                <th scope="col" className="py-2 font-medium">Product</th>
+                <th scope="col" className="py-2 font-medium">Last bought</th>
+                <th scope="col" className="py-2 text-right font-medium">Buying price</th>
+                <th scope="col" className="py-2 text-right font-medium">Bought</th>
+                <th scope="col" className="py-2 text-right font-medium">Left</th>
+              </tr>
+            </thead>
+            <tbody>
+              {goods.map((good) => (
+                <tr key={good.id} className="border-b border-white/10">
+                  <td className="w-12 py-2">
+                    {good.photoUrl ? (
+                      <Image
+                        src={good.photoUrl}
+                        alt={`Photo of ${good.name}`}
+                        width={40}
+                        height={40}
+                        unoptimized
+                        className="h-10 w-10 rounded-md border border-white/20 object-cover"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="flex h-10 w-10 items-center justify-center rounded-md border border-dashed border-white/20 text-[10px] text-white/40"
+                      >
+                        No photo
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2 font-semibold">{good.name}</td>
+                  <td className="py-2 text-xs text-white/80">
+                    {good.lastBoughtOn ? formatDayKey(good.lastBoughtOn, "long") : "Before stock was tracked"}
+                  </td>
+                  <td className="py-2 text-right tabular-nums">
+                    {good.lastUnitPriceMinor === null ? (
+                      <span className="text-white/50">—</span>
+                    ) : (
+                      <>
+                        {formatMoney(good.lastUnitPriceMinor, currency)}
+                        <span className="text-white/60"> / {good.lastPurchaseUnit}</span>
+                      </>
+                    )}
+                  </td>
+                  <td className="py-2 text-right tabular-nums">{formatQuantity(good.boughtMilli, good.unit)}</td>
+                  <td className="py-2 text-right tabular-nums">
+                    {good.leftMilli === null ? (
+                      <span className="text-white/50">Not tracked</span>
+                    ) : (
+                      formatQuantity(good.leftMilli, good.unit)
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 

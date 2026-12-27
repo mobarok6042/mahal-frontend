@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { TextField, inputClass, primaryButtonClass } from "@/components/text-field";
 import { businessTypeLabel, type Business } from "@/lib/business";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
+import { fetchGoods, goodsNames, type GoodsItem } from "@/lib/goods";
 import { UNIT_NOTE, UNIT_OPTIONS } from "@/lib/units";
 import {
   SALE_MAX_LINES,
@@ -31,6 +32,8 @@ const smallButtonClass =
   "rounded-lg border border-white/30 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-40";
 
 const EMPTY_LINE = { name: "", quantity: "", unit: "", unitPrice: "" };
+/** Id of the shared suggestion list for product names. */
+const GOODS_LIST_ID = "sale-goods-names";
 
 /** A blank form. The seller name and VAT rate carry over from the previous sale. */
 function emptyForm(sellerName = "", vatPercent = "0"): SaleFormValues {
@@ -59,6 +62,7 @@ export default function SaleCenter({ business }: { business: Business }) {
   const [recentFailed, setRecentFailed] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [stockAlert, setStockAlert] = useState<StockShortfall[] | null>(null);
+  const [goods, setGoods] = useState<GoodsItem[]>([]);
   const closeStockAlert = useCallback(() => setStockAlert(null), []);
 
   const {
@@ -67,6 +71,7 @@ export default function SaleCenter({ business }: { business: Business }) {
     handleSubmit,
     reset,
     setError,
+    setValue,
     getValues,
     formState: { errors, isSubmitting },
   } = useForm<SaleFormValues>({
@@ -91,6 +96,12 @@ export default function SaleCenter({ business }: { business: Business }) {
       .catch(() => {
         if (!cancelled) setRecentFailed(true);
       });
+    // Suggestions are a convenience: if they fail to load the seller can still type product names.
+    fetchGoods()
+      .then((list) => {
+        if (!cancelled) setGoods(list);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -108,6 +119,16 @@ export default function SaleCenter({ business }: { business: Business }) {
     fetchSales()
       .then(setRecent)
       .catch(() => setRecentFailed(true));
+    // The sale changed what is left in stock, so the picker's quantities are refreshed too.
+    fetchGoods()
+      .then(setGoods)
+      .catch(() => {});
+  }
+
+  /** Fills a product row from a good the business has bought, including the unit its stock is kept in. */
+  function pickGood(index: number, good: GoodsItem) {
+    setValue(`items.${index}.name`, good.name, { shouldValidate: true });
+    setValue(`items.${index}.unit`, good.unit, { shouldValidate: true });
   }
 
   function printInvoice(sale: SaleRecord) {
@@ -231,7 +252,17 @@ export default function SaleCenter({ business }: { business: Business }) {
 
           <fieldset className="flex flex-col gap-3">
             <legend className="mb-1 text-xs font-semibold text-white/80">Products</legend>
-            <p className="-mt-2 text-xs text-white/60">{UNIT_NOTE}</p>
+            <p className="-mt-2 text-xs text-white/60">
+              Start typing a product name to see goods you have bought, or open the list beside it to pick one.{" "}
+              {UNIT_NOTE}
+            </p>
+
+            {/* Shared suggestion list for every product row. */}
+            <datalist id={GOODS_LIST_ID}>
+              {goodsNames(goods).map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
 
             <div
               aria-hidden="true"
@@ -247,9 +278,10 @@ export default function SaleCenter({ business }: { business: Business }) {
 
             {fields.map((field, index) => (
               <div key={field.id} className={`grid grid-cols-1 gap-2 md:items-start md:gap-3 ${LINE_GRID}`}>
-                <LineInput
-                  ariaLabel={`Product ${index + 1} name`}
-                  placeholder="Product name"
+                <ProductNameField
+                  index={index}
+                  goods={goods}
+                  onPick={pickGood}
                   error={errors.items?.[index]?.name?.message}
                   {...register(`items.${index}.name`)}
                 />
@@ -489,6 +521,60 @@ function StockAlert({ shortfalls, onClose }: { shortfalls: StockShortfall[]; onC
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * Product name for one row. Typing shows the matching goods the business has bought, and the dropdown
+ * beside it lists them all: picking one fills in the name and the unit its stock is kept in.
+ */
+function ProductNameField({
+  index,
+  goods,
+  onPick,
+  error,
+  ...inputProps
+}: ComponentPropsWithRef<"input"> & {
+  index: number;
+  goods: GoodsItem[];
+  onPick: (index: number, good: GoodsItem) => void;
+  error?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex gap-1.5">
+        <input
+          list={GOODS_LIST_ID}
+          aria-label={`Product ${index + 1} name`}
+          placeholder="Product name"
+          autoComplete="off"
+          aria-invalid={error ? true : undefined}
+          className={`${inputClass} min-w-0 flex-1 py-1.5`}
+          {...inputProps}
+        />
+        {goods.length > 0 ? (
+          <select
+            aria-label={`Choose a good for product ${index + 1}`}
+            // Always blank, so the same good can be picked again on another row.
+            value=""
+            onChange={(event) => {
+              const good = goods.find((item) => item.id === event.target.value);
+              if (good) onPick(index, good);
+            }}
+            className={`${inputClass} w-20 shrink-0 px-1 py-1.5 text-xs`}
+          >
+            <option value="">Goods</option>
+            {goods.map((good) => (
+              <option key={good.id} value={good.id}>
+                {good.name}
+                {good.leftMilli === null ? "" : ` — ${formatQuantity(good.leftMilli, good.unit)} left`}
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </div>
+      {error ? <p className="text-xs text-amber-200">{error}</p> : null}
+    </div>
   );
 }
 
