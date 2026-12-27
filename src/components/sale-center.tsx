@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ComponentPropsWithRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from "react";
 import { createPortal } from "react-dom";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -8,7 +8,7 @@ import { TextField, inputClass, primaryButtonClass } from "@/components/text-fie
 import { businessTypeLabel, type Business } from "@/lib/business";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
 import { fetchGoods, goodsNames, type GoodsItem } from "@/lib/goods";
-import { UNIT_NOTE, UNIT_OPTIONS } from "@/lib/units";
+import { UNIT_NOTE, UNITS } from "@/lib/units";
 import {
   SALE_MAX_LINES,
   createSale,
@@ -26,8 +26,11 @@ import {
 
 const cardClass = "rounded-xl border border-white/15 bg-black/20 p-4";
 const labelClass = "text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70";
-/** Product row layout: name, quantity, unit, unit price, line total, remove. Columns stack on small screens. */
-const LINE_GRID = "md:grid-cols-[minmax(0,2.4fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto]";
+/**
+ * Product row layout: name, quantity, unit, unit price, line total, remove. Columns stack on small screens.
+ * The name takes most of the width because it holds the suggestion field and its dropdown.
+ */
+const LINE_GRID = "md:grid-cols-[minmax(0,3fr)_minmax(0,0.9fr)_minmax(0,0.7fr)_minmax(0,1fr)_minmax(0,1fr)_auto]";
 const smallButtonClass =
   "rounded-lg border border-white/30 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-40";
 
@@ -53,6 +56,18 @@ function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+/** Goods that can be sold from this form. A unit the form does not know predates the unit list. */
+function sellableGoods(goods: GoodsItem[]): GoodsItem[] {
+  return goods.filter((good) => (UNITS as readonly string[]).includes(good.unit));
+}
+
+/** Matches a typed product name to a good, ignoring case and extra spaces. */
+function matchGood(goods: GoodsItem[], name: string): GoodsItem | undefined {
+  const key = name.trim().toLowerCase();
+  if (!key) return undefined;
+  return goods.find((good) => good.name.trim().toLowerCase() === key);
+}
+
 /** Point-of-sale form: customer, sale details and products, then a receipt after saving. */
 export default function SaleCenter({ business }: { business: Business }) {
   const currency = business.currency;
@@ -63,7 +78,15 @@ export default function SaleCenter({ business }: { business: Business }) {
   const [serverError, setServerError] = useState<string | null>(null);
   const [stockAlert, setStockAlert] = useState<StockShortfall[] | null>(null);
   const [goods, setGoods] = useState<GoodsItem[]>([]);
+  const [goodsFailed, setGoodsFailed] = useState(false);
   const closeStockAlert = useCallback(() => setStockAlert(null), []);
+
+  function loadGoods() {
+    setGoodsFailed(false);
+    fetchGoods()
+      .then((list) => setGoods(sellableGoods(list)))
+      .catch(() => setGoodsFailed(true));
+  }
 
   const {
     register,
@@ -79,7 +102,9 @@ export default function SaleCenter({ business }: { business: Business }) {
     defaultValues: emptyForm(rememberedSellerName(business.id)),
   });
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
-  const lines = useWatch({ control, name: "items" }) ?? [];
+  const watchedLines = useWatch({ control, name: "items" });
+  // Memoised so the unit effect below runs on a real change, not on every render.
+  const lines = useMemo(() => watchedLines ?? [], [watchedLines]);
   const vatPercent = useWatch({ control, name: "vatPercent" }) ?? "0";
   const totals = saleTotalsMinor(
     lines.map((line) => ({ quantity: line?.quantity ?? "", unitPrice: line?.unitPrice ?? "" })),
@@ -96,16 +121,30 @@ export default function SaleCenter({ business }: { business: Business }) {
       .catch(() => {
         if (!cancelled) setRecentFailed(true);
       });
-    // Suggestions are a convenience: if they fail to load the seller can still type product names.
     fetchGoods()
       .then((list) => {
-        if (!cancelled) setGoods(list);
+        if (!cancelled) setGoods(sellableGoods(list));
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setGoodsFailed(true);
+      });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  /**
+   * The unit follows the product: stock is kept in one unit per good, so naming the good settles it.
+   * An unknown name leaves the unit empty, and the form then asks for a product from the list.
+   */
+  useEffect(() => {
+    lines.forEach((line, index) => {
+      const unit = matchGood(goods, line?.name ?? "")?.unit ?? "";
+      if ((line?.unit ?? "") !== unit) {
+        setValue(`items.${index}.unit`, unit, { shouldValidate: unit !== "" });
+      }
+    });
+  }, [goods, lines, setValue]);
 
   // Opens the print dialog once the invoice is on the page.
   useEffect(() => {
@@ -119,16 +158,13 @@ export default function SaleCenter({ business }: { business: Business }) {
     fetchSales()
       .then(setRecent)
       .catch(() => setRecentFailed(true));
-    // The sale changed what is left in stock, so the picker's quantities are refreshed too.
-    fetchGoods()
-      .then(setGoods)
-      .catch(() => {});
+    // The sale changed what is left in stock, so the dropdown's quantities are refreshed too.
+    loadGoods();
   }
 
-  /** Fills a product row from a good the business has bought, including the unit its stock is kept in. */
+  /** Fills a product row from the dropdown. The unit follows from the name. */
   function pickGood(index: number, good: GoodsItem) {
     setValue(`items.${index}.name`, good.name, { shouldValidate: true });
-    setValue(`items.${index}.unit`, good.unit, { shouldValidate: true });
   }
 
   function printInvoice(sale: SaleRecord) {
@@ -201,61 +237,78 @@ export default function SaleCenter({ business }: { business: Business }) {
             </p>
           ) : null}
 
-          <fieldset className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <legend className="col-span-full mb-1 text-xs font-semibold text-white/80">Customer</legend>
-            <TextField
-              id="sale-customer"
-              label="Customer name (optional)"
-              autoComplete="off"
-              placeholder="Walk-in customer"
-              error={errors.customerName?.message}
-              {...register("customerName")}
-            />
-            <TextField
-              id="sale-phone"
-              label="Phone number (optional)"
-              type="tel"
-              autoComplete="off"
-              placeholder="+880 1700-000000"
-              error={errors.customerPhone?.message}
-              {...register("customerPhone")}
-            />
-          </fieldset>
+          {/* Who is serving and who is buying, side by side, so the products stay the focus of the page. */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <fieldset className="flex flex-col gap-4 rounded-lg border border-white/10 bg-black/15 p-4">
+              <legend className="px-1 text-xs font-semibold text-white/80">Sale details</legend>
+              <TextField
+                id="sale-seller"
+                label="Seller's name"
+                autoComplete="off"
+                error={errors.sellerName?.message}
+                {...register("sellerName")}
+              />
+              <div className="grid grid-cols-2 gap-4">
+                <TextField
+                  id="sale-date"
+                  label="Date"
+                  type="date"
+                  error={errors.soldDate?.message}
+                  {...register("soldDate")}
+                />
+                <TextField
+                  id="sale-time"
+                  label="Time"
+                  type="time"
+                  error={errors.soldTime?.message}
+                  {...register("soldTime")}
+                />
+              </div>
+              <p className="text-xs text-white/60">
+                The seller&apos;s name is kept on this device for the next sale. Change it when someone else is serving.
+              </p>
+            </fieldset>
 
-          <fieldset className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <legend className="col-span-full mb-1 text-xs font-semibold text-white/80">Sale details</legend>
-            <TextField
-              id="sale-seller"
-              label="Seller's name"
-              autoComplete="off"
-              error={errors.sellerName?.message}
-              {...register("sellerName")}
-            />
-            <TextField
-              id="sale-date"
-              label="Date"
-              type="date"
-              error={errors.soldDate?.message}
-              {...register("soldDate")}
-            />
-            <TextField
-              id="sale-time"
-              label="Time"
-              type="time"
-              error={errors.soldTime?.message}
-              {...register("soldTime")}
-            />
-            <p className="col-span-full -mt-2 text-xs text-white/60">
-              The seller&apos;s name is kept on this device for the next sale. Change it when someone else is serving.
-            </p>
-          </fieldset>
+            <fieldset className="flex flex-col gap-4 rounded-lg border border-white/10 bg-black/15 p-4">
+              <legend className="px-1 text-xs font-semibold text-white/80">Customer</legend>
+              <TextField
+                id="sale-customer"
+                label="Customer name (optional)"
+                autoComplete="off"
+                placeholder="Walk-in customer"
+                error={errors.customerName?.message}
+                {...register("customerName")}
+              />
+              <TextField
+                id="sale-phone"
+                label="Phone number (optional)"
+                type="tel"
+                autoComplete="off"
+                placeholder="+880 1700-000000"
+                error={errors.customerPhone?.message}
+                {...register("customerPhone")}
+              />
+            </fieldset>
+          </div>
 
           <fieldset className="flex flex-col gap-3">
             <legend className="mb-1 text-xs font-semibold text-white/80">Products</legend>
             <p className="-mt-2 text-xs text-white/60">
-              Start typing a product name to see goods you have bought, or open the list beside it to pick one.{" "}
-              {UNIT_NOTE}
+              Start typing a product name to see your goods, or open the list at the end of the field to pick one.
+              The unit comes from the good itself. {UNIT_NOTE}
             </p>
+
+            {goodsFailed ? (
+              <p
+                role="alert"
+                className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300/40 bg-amber-300/10 px-3 py-2 text-sm text-amber-100"
+              >
+                We could not load your goods, so products cannot be chosen yet.
+                <button type="button" onClick={loadGoods} className={smallButtonClass}>
+                  Try again
+                </button>
+              </p>
+            ) : null}
 
             {/* Shared suggestion list for every product row. */}
             <datalist id={GOODS_LIST_ID}>
@@ -282,7 +335,11 @@ export default function SaleCenter({ business }: { business: Business }) {
                   index={index}
                   goods={goods}
                   onPick={pickGood}
-                  error={errors.items?.[index]?.name?.message}
+                  // An unknown product shows up as a missing unit, so the message belongs under the name.
+                  error={
+                    errors.items?.[index]?.name?.message ??
+                    (errors.items?.[index]?.unit ? "Choose one of your goods from the list." : undefined)
+                  }
                   {...register(`items.${index}.name`)}
                 />
                 <LineInput
@@ -292,12 +349,7 @@ export default function SaleCenter({ business }: { business: Business }) {
                   error={errors.items?.[index]?.quantity?.message}
                   {...register(`items.${index}.quantity`)}
                 />
-                <LineSelect
-                  ariaLabel={`Product ${index + 1} unit`}
-                  options={UNIT_OPTIONS}
-                  error={errors.items?.[index]?.unit?.message}
-                  {...register(`items.${index}.unit`)}
-                />
+                <UnitReadout unit={lines[index]?.unit ?? ""} />
                 <LineInput
                   ariaLabel={`Product ${index + 1} price per unit`}
                   inputMode="decimal"
@@ -525,8 +577,9 @@ function StockAlert({ shortfalls, onClose }: { shortfalls: StockShortfall[]; onC
 }
 
 /**
- * Product name for one row. Typing shows the matching goods the business has bought, and the dropdown
- * beside it lists them all: picking one fills in the name and the unit its stock is kept in.
+ * One field for the product name. Typing suggests the goods the business has bought, and the dropdown
+ * at the end of the field lists them all with what is left, so one can be picked without typing.
+ * The dropdown sits inside the field: its selected option has no label, so only the arrow shows.
  */
 function ProductNameField({
   index,
@@ -540,37 +593,46 @@ function ProductNameField({
   onPick: (index: number, good: GoodsItem) => void;
   error?: string;
 }) {
+  const hasGoods = goods.length > 0;
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex gap-1.5">
+      <div className="relative">
         <input
           list={GOODS_LIST_ID}
           aria-label={`Product ${index + 1} name`}
           placeholder="Product name"
           autoComplete="off"
           aria-invalid={error ? true : undefined}
-          className={`${inputClass} min-w-0 flex-1 py-1.5`}
+          className={`${inputClass} py-1.5 ${hasGoods ? "pr-10" : ""}`}
           {...inputProps}
         />
-        {goods.length > 0 ? (
-          <select
-            aria-label={`Choose a good for product ${index + 1}`}
-            // Always blank, so the same good can be picked again on another row.
-            value=""
-            onChange={(event) => {
-              const good = goods.find((item) => item.id === event.target.value);
-              if (good) onPick(index, good);
-            }}
-            className={`${inputClass} w-20 shrink-0 px-1 py-1.5 text-xs`}
-          >
-            <option value="">Goods</option>
-            {goods.map((good) => (
-              <option key={good.id} value={good.id}>
-                {good.name}
-                {good.leftMilli === null ? "" : ` — ${formatQuantity(good.leftMilli, good.unit)} left`}
-              </option>
-            ))}
-          </select>
+        {hasGoods ? (
+          <>
+            <select
+              aria-label={`Choose a good for product ${index + 1}`}
+              // Always blank, so the same good can be picked again on another row.
+              value=""
+              onChange={(event) => {
+                const good = goods.find((item) => item.id === event.target.value);
+                if (good) onPick(index, good);
+              }}
+              className="absolute inset-y-px right-px w-9 cursor-pointer appearance-none rounded-r-lg bg-transparent text-sm text-white focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-amber-300 [&>option]:bg-slate-900"
+            >
+              <option value="" />
+              {goods.map((good) => (
+                <option key={good.id} value={good.id}>
+                  {good.name}
+                  {good.leftMilli === null ? "" : ` — ${formatQuantity(good.leftMilli, good.unit)} left`}
+                </option>
+              ))}
+            </select>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 flex w-9 items-center justify-center text-xs text-white/60"
+            >
+              ▼
+            </span>
+          </>
         ) : null}
       </div>
       {error ? <p className="text-xs text-amber-200">{error}</p> : null}
@@ -597,36 +659,16 @@ function LineInput({
   );
 }
 
-/** Unit dropdown for one product row. Starts on a placeholder so a unit must be chosen. */
-function LineSelect({
-  ariaLabel,
-  error,
-  options,
-  ...selectProps
-}: ComponentPropsWithRef<"select"> & {
-  ariaLabel: string;
-  error?: string;
-  options: readonly { value: string; label: string }[];
-}) {
+/**
+ * The unit of one product row. It is not a choice: stock is kept in one unit per good, so the unit
+ * follows the product name. A dash means the name does not match a good yet.
+ */
+function UnitReadout({ unit }: { unit: string }) {
   return (
-    <div className="flex flex-col gap-1">
-      <select
-        aria-label={ariaLabel}
-        aria-invalid={error ? true : undefined}
-        className={`${inputClass} py-1.5`}
-        {...selectProps}
-      >
-        <option value="" disabled>
-          Unit
-        </option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      {error ? <p className="text-xs text-amber-200">{error}</p> : null}
-    </div>
+    <p className="py-1.5 text-sm text-white/80">
+      <span className="md:hidden text-white/60">Unit: </span>
+      {unit || <span className="text-white/40">—</span>}
+    </p>
   );
 }
 
