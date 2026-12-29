@@ -17,6 +17,7 @@ import {
 } from "@/lib/dashboard";
 import { categoryLabel } from "@/lib/expenses";
 import { fetchGoods, type GoodsItem } from "@/lib/goods";
+import SalesReport from "@/components/sales-report";
 
 const cardClass = "rounded-xl border border-white/15 bg-black/20 p-4";
 const labelClass = "text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70";
@@ -86,6 +87,7 @@ export default function DashboardMetrics({ section }: { section: DashboardSectio
       {section === "sell" ? <SellSection summary={summary} /> : null}
       {section === "stocks" ? <StocksSection summary={summary} /> : null}
       {section === "purchase" ? <PurchaseSection summary={summary} /> : null}
+      {section === "reports" ? <SalesReport currency={summary.currency} /> : null}
     </div>
   );
 }

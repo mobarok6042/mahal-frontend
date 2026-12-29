@@ -62,6 +62,7 @@ export const DASHBOARD_SECTIONS = [
   { id: "expenses", label: "Expenses" },
   { id: "performance", label: "Performance" },
   { id: "stocks", label: "Stocks" },
+  { id: "reports", label: "Sales report" },
 ] as const;
 
 export type DashboardSection = (typeof DASHBOARD_SECTIONS)[number]["id"];
