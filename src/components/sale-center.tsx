@@ -17,7 +17,7 @@ import { TextField, inputClass, primaryButtonClass } from "@/components/text-fie
 import { businessTypeLabel, type Business } from "@/lib/business";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
 import { fetchGoods, type GoodsItem } from "@/lib/goods";
-import { UNIT_NOTE, UNITS } from "@/lib/units";
+import { UNIT_NOTE, UNITS, unitsForBase } from "@/lib/units";
 import {
   SALE_MAX_LINES,
   createSale,
@@ -39,7 +39,7 @@ const labelClass = "text-[11px] font-semibold uppercase tracking-[0.15em] text-w
  * Product row layout: name, quantity, unit, unit price, line total, remove. Columns stack on small screens.
  * The name takes most of the width because it holds the suggestion field and its dropdown.
  */
-const LINE_GRID = "md:grid-cols-[minmax(0,3fr)_minmax(0,0.9fr)_minmax(0,0.7fr)_minmax(0,1fr)_minmax(0,1fr)_auto]";
+const LINE_GRID = "md:grid-cols-[minmax(0,3fr)_minmax(0,0.9fr)_minmax(0,0.95fr)_minmax(0,1fr)_minmax(0,1fr)_auto]";
 const smallButtonClass =
   "rounded-lg border border-white/30 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-40";
 
@@ -141,15 +141,18 @@ export default function SaleCenter({ business }: { business: Business }) {
   }, []);
 
   /**
-   * The unit follows the product: stock is kept in one unit per good, so naming the good settles it.
+   * The unit follows the product, but a good can be counted either way (kgs or tons, pieces or
+   * dozens), so a unit the seller switched to is kept as long as it still fits the good.
    * An unknown name leaves the unit empty, and the form then asks for a product from the list.
    */
   useEffect(() => {
     lines.forEach((line, index) => {
-      const unit = matchGood(goods, line?.name ?? "")?.unit ?? "";
-      if ((line?.unit ?? "") !== unit) {
-        setValue(`items.${index}.unit`, unit, { shouldValidate: unit !== "" });
-      }
+      const good = matchGood(goods, line?.name ?? "");
+      const allowed = unitsForBase(good?.unit ?? "");
+      const current = line?.unit ?? "";
+      if (allowed.includes(current)) return;
+      const next = allowed[0] ?? "";
+      if (current !== next) setValue(`items.${index}.unit`, next, { shouldValidate: next !== "" });
     });
   }, [goods, lines, setValue]);
 
@@ -172,6 +175,15 @@ export default function SaleCenter({ business }: { business: Business }) {
   /** Fills a product row from the dropdown. The unit follows from the name. */
   function pickGood(index: number, good: GoodsItem) {
     setValue(`items.${index}.name`, good.name, { shouldValidate: true });
+  }
+
+  /** Counts a row the other way: kgs becomes tons, pieces becomes dozens, and back. */
+  function toggleUnit(index: number) {
+    const line = lines[index];
+    const allowed = unitsForBase(matchGood(goods, line?.name ?? "")?.unit ?? "");
+    if (allowed.length < 2) return;
+    const next = allowed[(allowed.indexOf(line?.unit ?? "") + 1) % allowed.length] ?? allowed[0];
+    setValue(`items.${index}.unit`, next ?? "", { shouldValidate: true });
   }
 
   function printInvoice(sale: SaleRecord) {
@@ -302,7 +314,7 @@ export default function SaleCenter({ business }: { business: Business }) {
             <legend className="mb-1 text-xs font-semibold text-white/80">Products</legend>
             <p className="-mt-2 text-xs text-white/60">
               Start typing a product name to see your goods, or open the list at the end of the field to pick one.
-              The unit comes from the good itself. {UNIT_NOTE}
+              The unit comes from the good; where it can be counted two ways, click it to switch. {UNIT_NOTE}
             </p>
 
             {goodsFailed ? (
@@ -350,7 +362,12 @@ export default function SaleCenter({ business }: { business: Business }) {
                   error={errors.items?.[index]?.quantity?.message}
                   {...register(`items.${index}.quantity`)}
                 />
-                <UnitReadout unit={lines[index]?.unit ?? ""} />
+                <UnitField
+                  index={index}
+                  unit={lines[index]?.unit ?? ""}
+                  options={unitsForBase(matchGood(goods, lines[index]?.name ?? "")?.unit ?? "")}
+                  onToggle={toggleUnit}
+                />
                 <LineInput
                   ariaLabel={`Product ${index + 1} price per unit`}
                   inputMode="decimal"
@@ -742,15 +759,43 @@ function LineInput({
 }
 
 /**
- * The unit of one product row. It is not a choice: stock is kept in one unit per good, so the unit
- * follows the product name. A dash means the name does not match a good yet.
+ * The unit of one product row. It follows the product name, so there is nothing to pick. Where the
+ * good can be counted two ways it is a button that switches between them, for selling a ton of rice
+ * rather than 1000 kgs. A dash means the name does not match a good yet.
  */
-function UnitReadout({ unit }: { unit: string }) {
+function UnitField({
+  index,
+  unit,
+  options,
+  onToggle,
+}: {
+  index: number;
+  unit: string;
+  options: readonly string[];
+  onToggle: (index: number) => void;
+}) {
+  const other = options.find((option) => option !== unit);
+  if (!other) {
+    return (
+      <p className="py-1.5 text-sm text-white/80">
+        <span className="text-white/60 md:hidden">Unit: </span>
+        {unit || <span className="text-white/40">—</span>}
+      </p>
+    );
+  }
   return (
-    <p className="py-1.5 text-sm text-white/80">
-      <span className="md:hidden text-white/60">Unit: </span>
-      {unit || <span className="text-white/40">—</span>}
-    </p>
+    <button
+      type="button"
+      onClick={() => onToggle(index)}
+      aria-label={`Product ${index + 1} is counted in ${unit}. Count it in ${other} instead.`}
+      title={`Count in ${other} instead`}
+      className="flex items-center justify-between gap-1 rounded-lg border border-dashed border-white/25 px-2 py-1.5 text-sm text-white transition-colors hover:border-white/50 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-amber-300"
+    >
+      {unit}
+      <span aria-hidden="true" className="text-xs text-white/50">
+        ⇄
+      </span>
+    </button>
   );
 }
 
