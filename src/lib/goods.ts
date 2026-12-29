@@ -23,11 +23,3 @@ export async function fetchGoods(): Promise<GoodsItem[]> {
   const body = (await res.json()) as { data: { goods: GoodsItem[] } };
   return body.data.goods;
 }
-
-/**
- * Names for the product suggestions, each one once. A good bought in two base units (say pieces and kgs)
- * is one name in the list, so the seller never sees the same name twice.
- */
-export function goodsNames(goods: GoodsItem[]): string[] {
-  return [...new Set(goods.map((good) => good.name))];
-}

@@ -1,13 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithRef,
+  // Aliased because StockAlert listens for the DOM event of the same name.
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TextField, inputClass, primaryButtonClass } from "@/components/text-field";
 import { businessTypeLabel, type Business } from "@/lib/business";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
-import { fetchGoods, goodsNames, type GoodsItem } from "@/lib/goods";
+import { fetchGoods, type GoodsItem } from "@/lib/goods";
 import { UNIT_NOTE, UNITS } from "@/lib/units";
 import {
   SALE_MAX_LINES,
@@ -35,8 +44,6 @@ const smallButtonClass =
   "rounded-lg border border-white/30 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:opacity-40";
 
 const EMPTY_LINE = { name: "", quantity: "", unit: "", unitPrice: "" };
-/** Id of the shared suggestion list for product names. */
-const GOODS_LIST_ID = "sale-goods-names";
 
 /** A blank form. The seller name and VAT rate carry over from the previous sale. */
 function emptyForm(sellerName = "", vatPercent = "0"): SaleFormValues {
@@ -310,13 +317,6 @@ export default function SaleCenter({ business }: { business: Business }) {
               </p>
             ) : null}
 
-            {/* Shared suggestion list for every product row. */}
-            <datalist id={GOODS_LIST_ID}>
-              {goodsNames(goods).map((name) => (
-                <option key={name} value={name} />
-              ))}
-            </datalist>
-
             <div
               aria-hidden="true"
               className={`hidden gap-3 text-[11px] font-medium uppercase tracking-wide text-white/60 md:grid ${LINE_GRID}`}
@@ -334,6 +334,7 @@ export default function SaleCenter({ business }: { business: Business }) {
                 <ProductNameField
                   index={index}
                   goods={goods}
+                  currentName={lines[index]?.name ?? ""}
                   onPick={pickGood}
                   // An unknown product shows up as a missing unit, so the message belongs under the name.
                   error={
@@ -577,62 +578,143 @@ function StockAlert({ shortfalls, onClose }: { shortfalls: StockShortfall[]; onC
 }
 
 /**
- * One field for the product name. Typing suggests the goods the business has bought, and the dropdown
- * at the end of the field lists them all with what is left, so one can be picked without typing.
- * The dropdown sits inside the field: its selected option has no label, so only the arrow shows.
+ * One field for the product name. Typing lists the goods whose name matches, under the field, and the
+ * arrow at the end of the field opens the whole list. The list is drawn by the page rather than by the
+ * browser, so the field has a single dropdown and the suggestions match the rest of the form.
  */
-function ProductNameField({
+export function ProductNameField({
   index,
   goods,
+  currentName,
   onPick,
   error,
   ...inputProps
 }: ComponentPropsWithRef<"input"> & {
   index: number;
   goods: GoodsItem[];
+  /** What is typed in the field right now, used to narrow the suggestions. */
+  currentName: string;
   onPick: (index: number, good: GoodsItem) => void;
   error?: string;
 }) {
-  const hasGoods = goods.length > 0;
+  const [open, setOpen] = useState(false);
+  // The arrow shows every good; typing shows only the matching ones.
+  const [showAll, setShowAll] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const listId = `product-${index}-goods`;
+
+  const typed = currentName.trim().toLowerCase();
+  const matches =
+    showAll || typed === "" ? goods : goods.filter((good) => good.name.toLowerCase().includes(typed));
+  const isOpen = open && matches.length > 0;
+  const active = isOpen ? matches[Math.min(activeIndex, matches.length - 1)] : undefined;
+
+  function choose(good: GoodsItem) {
+    onPick(index, good);
+    setOpen(false);
+    setShowAll(false);
+  }
+
+  function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      setOpen(false);
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!isOpen) {
+        setShowAll(true);
+        setOpen(true);
+        setActiveIndex(0);
+        return;
+      }
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setActiveIndex((current) => {
+        const next = Math.min(current, matches.length - 1) + step;
+        return (next + matches.length) % matches.length;
+      });
+      return;
+    }
+    if (event.key === "Enter" && isOpen && active) {
+      // Picking from the list must not submit the sale.
+      event.preventDefault();
+      choose(active);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-1">
       <div className="relative">
         <input
-          list={GOODS_LIST_ID}
+          role="combobox"
+          aria-expanded={isOpen}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={active ? `${listId}-${active.id}` : undefined}
           aria-label={`Product ${index + 1} name`}
           placeholder="Product name"
           autoComplete="off"
           aria-invalid={error ? true : undefined}
-          className={`${inputClass} py-1.5 ${hasGoods ? "pr-10" : ""}`}
+          className={`${inputClass} py-1.5 ${goods.length > 0 ? "pr-10" : ""}`}
           {...inputProps}
+          onChange={(event) => {
+            inputProps.onChange?.(event);
+            setShowAll(false);
+            setActiveIndex(0);
+            setOpen(event.target.value.trim() !== "");
+          }}
+          // Closing on blur also covers a click anywhere else on the page.
+          onBlur={(event) => {
+            inputProps.onBlur?.(event);
+            setOpen(false);
+          }}
+          onKeyDown={onKeyDown}
         />
-        {hasGoods ? (
-          <>
-            <select
-              aria-label={`Choose a good for product ${index + 1}`}
-              // Always blank, so the same good can be picked again on another row.
-              value=""
-              onChange={(event) => {
-                const good = goods.find((item) => item.id === event.target.value);
-                if (good) onPick(index, good);
-              }}
-              className="absolute inset-y-px right-px w-9 cursor-pointer appearance-none rounded-r-lg bg-transparent text-sm text-white focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-amber-300 [&>option]:bg-slate-900"
-            >
-              <option value="" />
-              {goods.map((good) => (
-                <option key={good.id} value={good.id}>
-                  {good.name}
-                  {good.leftMilli === null ? "" : ` — ${formatQuantity(good.leftMilli, good.unit)} left`}
-                </option>
-              ))}
-            </select>
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 flex w-9 items-center justify-center text-xs text-white/60"
-            >
-              ▼
-            </span>
-          </>
+
+        {goods.length > 0 ? (
+          <button
+            type="button"
+            // Keeps focus in the field, so opening the list does not close it again.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              setShowAll(true);
+              setActiveIndex(0);
+              setOpen((wasOpen) => !(wasOpen && showAll));
+            }}
+            aria-label={`Show all goods for product ${index + 1}`}
+            className="absolute inset-y-px right-px flex w-9 items-center justify-center rounded-r-lg text-xs text-white/60 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-amber-300"
+          >
+            <span aria-hidden="true">▼</span>
+          </button>
+        ) : null}
+
+        {isOpen ? (
+          <ul
+            id={listId}
+            role="listbox"
+            // The pointer must not take focus from the field, or the list would close before the click lands.
+            onMouseDown={(event) => event.preventDefault()}
+            className="absolute left-0 right-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-lg border border-white/20 bg-slate-900 py-1 shadow-xl"
+          >
+            {matches.map((good, position) => (
+              <li
+                key={good.id}
+                id={`${listId}-${good.id}`}
+                role="option"
+                aria-selected={good.id === active?.id}
+                onMouseEnter={() => setActiveIndex(position)}
+                onClick={() => choose(good)}
+                className={`cursor-pointer px-3 py-1.5 text-sm ${
+                  good.id === active?.id ? "bg-white/15 text-white" : "text-white/85"
+                }`}
+              >
+                {good.name}
+                {good.leftMilli === null ? null : (
+                  <span className="text-white/55"> — {formatQuantity(good.leftMilli, good.unit)} left</span>
+                )}
+              </li>
+            ))}
+          </ul>
         ) : null}
       </div>
       {error ? <p className="text-xs text-amber-200">{error}</p> : null}
