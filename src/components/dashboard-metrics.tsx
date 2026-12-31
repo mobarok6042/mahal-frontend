@@ -16,7 +16,14 @@ import {
   type DashboardSummary,
 } from "@/lib/dashboard";
 import { categoryLabel } from "@/lib/expenses";
-import { fetchGoods, removeGood, type GoodsItem, type PurchasePrefill } from "@/lib/goods";
+import {
+  fetchGoods,
+  isLowStock,
+  removeGood,
+  setGoodAlert,
+  type GoodsItem,
+  type PurchasePrefill,
+} from "@/lib/goods";
 import { kindForUnit } from "@/lib/units";
 import SalesReport from "@/components/sales-report";
 
@@ -230,9 +237,9 @@ function StocksSection({
           sub={`${stock.productCount} active ${stock.productCount === 1 ? "product" : "products"}`}
         />
         <StatTile
-          label="Low stock"
+          label="Running low"
           value={String(stock.lowStockCount)}
-          sub="At or below reorder level"
+          sub="At or below their alert level"
         />
       </ul>
 
@@ -241,7 +248,7 @@ function StocksSection({
           Items to reorder
         </h2>
         {lowStock.length === 0 ? (
-          <p className="mt-2 text-sm text-white/70">Nothing is below its reorder level.</p>
+          <p className="mt-2 text-sm text-white/70">Nothing is about to finish.</p>
         ) : (
           <ul className="mt-3 divide-y divide-white/10">
             {lowStock.map((item) => (
@@ -249,7 +256,7 @@ function StocksSection({
                 <span className="truncate">{item.name}</span>
                 <span className="shrink-0 tabular-nums text-amber-100">
                   {formatQuantity(item.qtyMilli, item.unit)}
-                  <span className="text-white/60"> / reorder at {formatQuantity(item.reorderLevelMilli, item.unit)}</span>
+                  <span className="text-white/60"> left, alert at {formatQuantity(item.reorderLevelMilli, item.unit)}</span>
                 </span>
               </li>
             ))}
@@ -284,6 +291,10 @@ function GoodsTable({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeFailed, setRemoveFailed] = useState<string | null>(null);
+  const [editingAlert, setEditingAlert] = useState<string | null>(null);
+  const [alertDraft, setAlertDraft] = useState("");
+  const [savingAlert, setSavingAlert] = useState<string | null>(null);
+  const [alertFailed, setAlertFailed] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
@@ -326,7 +337,31 @@ function GoodsTable({
     });
   }
 
+  /** Opens the alert editor for one good, starting from the level it has now. */
+  function editAlert(good: GoodsItem) {
+    setAlertFailed(null);
+    setAlertDraft(String(good.reorderLevelMilli / 1000));
+    setEditingAlert(good.id);
+  }
+
+  async function saveAlert(good: GoodsItem) {
+    setSavingAlert(good.id);
+    setAlertFailed(null);
+    const result = await setGoodAlert(good.id, alertDraft.trim());
+    setSavingAlert(null);
+    if ("error" in result) {
+      setAlertFailed(`${good.name}: ${result.error}`);
+      return;
+    }
+    const saved = result.good;
+    setGoods((list) => (list ?? []).map((item) => (item.id === saved.id ? saved : item)));
+    setEditingAlert(null);
+    // The running-low count at the top of this page changes with it.
+    onChanged();
+  }
+
   const finished = (goods ?? []).filter((good) => good.leftMilli === 0);
+  const low = (goods ?? []).filter(isLowStock);
 
   return (
     <section aria-labelledby="goods-title" className={cardClass}>
@@ -355,14 +390,34 @@ function GoodsTable({
                 : "They stay on this list until you remove them. Buy a new batch to pick them up again."}
             </p>
           ) : null}
+          {low.length > 0 ? (
+            <p
+              role="status"
+              className="mt-3 rounded-lg border border-amber-300/40 bg-amber-300/10 px-3 py-2 text-sm text-amber-100"
+            >
+              <span className="font-semibold">Running low:</span>{" "}
+              {low
+                .map((good) => `${good.name} (${formatQuantity(good.leftMilli ?? 0, good.unit)} left)`)
+                .join(", ")}
+              .{" "}
+              {low.length === 1
+                ? "Buy a new batch before it finishes."
+                : "Buy a new batch of each before they finish."}
+            </p>
+          ) : null}
           {removeFailed ? (
             <p role="alert" className="mt-3 text-sm text-amber-100">
               {removeFailed}
             </p>
           ) : null}
+          {alertFailed ? (
+            <p role="alert" className="mt-3 text-sm text-amber-100">
+              {alertFailed}
+            </p>
+          ) : null}
 
           <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-200 border-collapse text-left text-sm">
+            <table className="w-full min-w-240 border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-white/15 text-[11px] uppercase tracking-wide text-white/60">
                   <th scope="col" className="py-2 font-medium">
@@ -373,6 +428,7 @@ function GoodsTable({
                   <th scope="col" className="py-2 text-right font-medium">Buying price</th>
                   <th scope="col" className="py-2 text-right font-medium">Bought</th>
                   <th scope="col" className="py-2 text-right font-medium">Left</th>
+                  <th scope="col" className="py-2 text-right font-medium">Alert at</th>
                   <th scope="col" className="py-2 text-right font-medium">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -423,7 +479,61 @@ function GoodsTable({
                           Out of stock
                         </span>
                       ) : (
-                        formatQuantity(good.leftMilli, good.unit)
+                        <>
+                          {formatQuantity(good.leftMilli, good.unit)}
+                          {isLowStock(good) ? (
+                            <span className="ml-2 rounded-md bg-amber-300/15 px-2 py-0.5 text-xs font-semibold text-amber-100">
+                              Running low
+                            </span>
+                          ) : null}
+                        </>
+                      )}
+                    </td>
+                    <td className="py-2 text-right text-xs">
+                      {good.leftMilli === null ? (
+                        <span className="text-white/50">—</span>
+                      ) : editingAlert === good.id ? (
+                        <span className="flex flex-wrap items-center justify-end gap-2">
+                          <label htmlFor={`alert-${good.id}`} className="sr-only">
+                            Warn me when {good.name} falls to, in {good.unit}
+                          </label>
+                          <input
+                            id={`alert-${good.id}`}
+                            value={alertDraft}
+                            onChange={(event) => setAlertDraft(event.target.value)}
+                            inputMode="decimal"
+                            autoComplete="off"
+                            className="w-20 rounded-md border border-white/30 bg-black/30 px-2 py-1 text-right tabular-nums text-white focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                          />
+                          <span className="text-white/60">{good.unit}</span>
+                          <button
+                            type="button"
+                            onClick={() => saveAlert(good)}
+                            disabled={savingAlert === good.id}
+                            className={buttonClass}
+                          >
+                            {savingAlert === good.id ? "Saving…" : "Save"}
+                          </button>
+                          <button type="button" onClick={() => setEditingAlert(null)} className={buttonClass}>
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => editAlert(good)}
+                          aria-label={`Change the low stock alert for ${good.name}`}
+                          className="rounded-md px-2 py-1 tabular-nums text-white underline decoration-dotted underline-offset-4 hover:bg-white/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                        >
+                          {good.reorderLevelMilli === 0 ? (
+                            <span className="text-white/60">No alert</span>
+                          ) : (
+                            formatQuantity(good.reorderLevelMilli, good.unit)
+                          )}
+                          {good.reorderLevelSetByOwner || good.reorderLevelMilli === 0 ? null : (
+                            <span className="text-white/50"> (auto)</span>
+                          )}
+                        </button>
                       )}
                     </td>
                     <td className="py-2 text-right">
@@ -470,6 +580,10 @@ function GoodsTable({
             </table>
           </div>
           <p className="mt-3 text-xs text-white/60">
+            An alert marked (auto) follows your buying: it sits at a fifth of the last batch you bought.
+            Set your own level to keep it there, or set it to 0 to turn the alert off for that good.
+          </p>
+          <p className="mt-2 text-xs text-white/60">
             Removing a good takes it off this list and off the sell center. Purchases and sales already
             recorded are kept, and buying it again brings it back.
           </p>

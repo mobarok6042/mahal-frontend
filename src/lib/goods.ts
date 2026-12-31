@@ -10,6 +10,10 @@ export type GoodsItem = {
   leftMilli: number | null;
   /** Pieces in a box, from the latest purchase by the box. Null when it was never bought that way. */
   piecesPerBox: number | null;
+  /** Stock at or below this counts as running low, in thousandths of `unit`. 0 means no alert. */
+  reorderLevelMilli: number;
+  /** True when the owner set the level. False while it follows the size of the last delivery. */
+  reorderLevelSetByOwner: boolean;
   /** Date of the latest purchase (YYYY-MM-DD). */
   lastBoughtOn: string | null;
   /** Price of the latest purchase in cents, per `lastPurchaseUnit`. */
@@ -44,4 +48,40 @@ export async function removeGood(id: string): Promise<boolean> {
     credentials: "include",
   });
   return res.ok;
+}
+
+/**
+ * True when a good is about to finish: some stock left, but at or below its alert level. A good that
+ * has already run out is out of stock, which is shown on its own, so it is not counted as low.
+ */
+export function isLowStock(good: GoodsItem): boolean {
+  return (
+    good.leftMilli !== null &&
+    good.leftMilli > 0 &&
+    good.reorderLevelMilli > 0 &&
+    good.leftMilli <= good.reorderLevelMilli
+  );
+}
+
+/**
+ * Sets the level at which a good counts as running low, in the unit its stock is kept in. Zero turns
+ * the alert off. Returns the updated good, or an error message to show.
+ */
+export async function setGoodAlert(
+  id: string,
+  level: string,
+): Promise<{ good: GoodsItem } | { error: string }> {
+  const res = await fetch(`/api/business/goods/${encodeURIComponent(id)}/alert`, {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ level }),
+  });
+  const body = (await res.json().catch(() => null)) as
+    | { data?: { good: GoodsItem }; error?: { message?: string; fields?: { level?: string[] } } }
+    | null;
+  if (!res.ok || !body?.data) {
+    return { error: body?.error?.fields?.level?.[0] ?? body?.error?.message ?? "The alert could not be saved." };
+  }
+  return { good: body.data.good };
 }
