@@ -15,6 +15,12 @@ export const purchaseFields = {
     .regex(/^\d{1,9}(\.\d{1,3})?$/, "Enter a quantity, up to 3 decimal places.")
     .refine((value) => Number(value) > 0, "Quantity must be more than zero."),
   unit: unitSchema,
+  /** How many pieces one box holds. Asked for only when buying by the box. */
+  piecesPerBox: z
+    .string()
+    .trim()
+    .regex(/^\d{0,5}$/, "Enter how many pieces are in a box.")
+    .optional(),
   unitPrice: z
     .string()
     .trim()
@@ -29,12 +35,17 @@ export const purchaseFields = {
 
 export const purchaseFormSchema = z.object(purchaseFields).superRefine((values, ctx) => {
   // The unit list follows the kind, so a mismatch means the kind changed after the unit was chosen.
-  if (!values.kind || unitsForKind(values.kind).includes(values.unit)) return;
-  ctx.addIssue({
-    code: "custom",
-    path: ["unit"],
-    message: `A ${values.kind} is counted in ${unitsForKind(values.kind).join(", ")}.`,
-  });
+  if (values.kind && !unitsForKind(values.kind).includes(values.unit)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["unit"],
+      message: `A ${values.kind} is counted in ${unitsForKind(values.kind).join(", ")}.`,
+    });
+  }
+  // A quantity in boxes means nothing until the box size is known.
+  if (values.unit === "boxes" && Number(values.piecesPerBox) < 1) {
+    ctx.addIssue({ code: "custom", path: ["piecesPerBox"], message: "Enter how many pieces are in a box." });
+  }
 });
 
 export type PurchaseFormValues = z.infer<typeof purchaseFormSchema>;
@@ -53,6 +64,8 @@ export type PurchaseRecord = {
   name: string;
   quantityMilli: number;
   unit: string;
+  /** Pieces in one box, for a purchase bought by the box. */
+  piecesPerBox: number | null;
   unitPriceMinor: number;
   totalMinor: number;
   businessDate: string;
@@ -95,6 +108,7 @@ export async function createPurchase(values: PurchaseFormValues): Promise<Create
       name: values.name,
       kind: values.kind,
       quantity: values.quantity,
+      ...(values.unit === "boxes" ? { piecesPerBox: values.piecesPerBox } : {}),
       unit: values.unit,
       unitPrice: values.unitPrice,
       date: values.date,

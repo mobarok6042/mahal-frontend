@@ -45,7 +45,7 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
     formState: { errors, isSubmitting },
   } = useForm<PurchaseFormValues>({
     resolver: zodResolver(purchaseFormSchema),
-    defaultValues: { name: "", kind: "", quantity: "", unit: "", unitPrice: "", date: todayKey() },
+    defaultValues: { name: "", kind: "", quantity: "", unit: "", piecesPerBox: "", unitPrice: "", date: todayKey() },
   });
 
   const quantity = useWatch({ control, name: "quantity" });
@@ -54,6 +54,8 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
 
   // What the product is decides how it can be counted: grain by weight, liquid by volume, packages by the item.
   const kind = useWatch({ control, name: "kind" }) ?? "";
+  // A box is only a quantity once the shop says how many pieces it holds.
+  const byTheBox = (useWatch({ control, name: "unit" }) ?? "") === "boxes";
   const unitOptions = unitsForKind(kind).map((unit) => ({ value: unit, label: unit }));
   const kindField = register("kind");
 
@@ -63,6 +65,7 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
     const units = unitsForKind(event.target.value);
     // A liquid has only one unit, so it needs no choosing.
     setValue("unit", units.length === 1 ? units[0] : "", { shouldValidate: false });
+    setValue("piecesPerBox", "", { shouldValidate: false });
   }
 
   useEffect(() => {
@@ -111,6 +114,7 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
         kind: values.kind,
         quantity: "",
         unit: values.unit,
+        piecesPerBox: values.piecesPerBox,
         unitPrice: "",
         date: values.date,
         photo: undefined,
@@ -180,6 +184,16 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
             error={errors.unit?.message}
             {...register("unit")}
           />
+          {byTheBox ? (
+            <TextField
+              id="purchase-pieces-per-box"
+              label="Pieces in a box"
+              inputMode="numeric"
+              placeholder="0"
+              error={errors.piecesPerBox?.message}
+              {...register("piecesPerBox")}
+            />
+          ) : null}
           <TextField
             id="purchase-quantity"
             label="Quantity"
@@ -290,7 +304,8 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">{purchase.name}</span>
                     <span className="block truncate text-xs text-white/70">
-                      {formatQuantity(purchase.quantityMilli, purchase.unit)} at{" "}
+                      {formatQuantity(purchase.quantityMilli, purchase.unit)}
+                      {purchase.piecesPerBox ? ` of ${purchase.piecesPerBox} pieces` : ""} at{" "}
                       {formatMoney(purchase.unitPriceMinor, currency)} per {purchase.unit} ·{" "}
                       {formatDateTime(purchase.createdAt)}
                     </span>

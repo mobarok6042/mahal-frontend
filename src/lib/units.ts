@@ -10,7 +10,7 @@ export const UNIT_OPTIONS = UNITS.map((unit) => ({ value: unit, label: unit }));
 
 /** Shown under the product fields so people know how units are counted. */
 export const UNIT_NOTE =
-  "1 ton = 1000 kgs, 1 dozen = 12 pieces. Boxes count on their own, since a box can hold any number.";
+  "1 ton = 1000 kgs, 1 dozen = 12 pieces. A box counts as the pieces you say it holds.";
 
 /**
  * What a good physically is, and the units it can be counted in: grain by weight, liquid by volume,
@@ -46,18 +46,22 @@ export const unitSchema = z
 
 /**
  * The units a good may be sold in, by the base unit its stock is kept in. Stock is kept in one unit,
- * but the same goods can be counted either way: 1 ton = 1000 kgs, 1 dozen = 12 pieces. Boxes are their
- * own base, because a box holds whatever the supplier put in it.
+ * but the same goods can be counted either way: 1 ton = 1000 kgs, 1 dozen = 12 pieces.
  */
 const UNITS_BY_BASE: Record<string, readonly string[]> = {
   pieces: ["pieces", "dozens"],
+  // Stock bought by the box before box sizes were recorded. It is counted in whole boxes.
   boxes: ["boxes"],
   kgs: ["kgs", "tons"],
   liters: ["liters"],
 };
 
-/** Units that can be typed against stock kept in `base`. Empty when there is no good yet. */
-export function unitsForBase(base: string): readonly string[] {
-  if (!base) return [];
-  return UNITS_BY_BASE[base] ?? [base];
+/**
+ * The units one good can be sold in. Boxes are offered only once the shop has said how many pieces a
+ * box holds, since until then a box is not a quantity. Empty when no good has been chosen yet.
+ */
+export function unitsForGood(good: { unit: string; piecesPerBox: number | null } | undefined): readonly string[] {
+  if (!good?.unit) return [];
+  const units = UNITS_BY_BASE[good.unit] ?? [good.unit];
+  return good.unit === "pieces" && good.piecesPerBox ? [...units, "boxes"] : units;
 }

@@ -8,6 +8,8 @@ export type GoodsItem = {
   boughtMilli: number;
   /** Stock on hand, in thousandths of `unit`. Null for goods bought before stock was tracked. */
   leftMilli: number | null;
+  /** Pieces in a box, from the latest purchase by the box. Null when it was never bought that way. */
+  piecesPerBox: number | null;
   /** Date of the latest purchase (YYYY-MM-DD). */
   lastBoughtOn: string | null;
   /** Price of the latest purchase in cents, per `lastPurchaseUnit`. */

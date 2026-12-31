@@ -17,7 +17,7 @@ import { TextField, inputClass, primaryButtonClass } from "@/components/text-fie
 import { businessTypeLabel, type Business } from "@/lib/business";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
 import { fetchGoods, type GoodsItem } from "@/lib/goods";
-import { UNIT_NOTE, UNITS, unitsForBase } from "@/lib/units";
+import { UNIT_NOTE, UNITS, unitsForGood } from "@/lib/units";
 import {
   SALE_MAX_LINES,
   createSale,
@@ -148,7 +148,7 @@ export default function SaleCenter({ business }: { business: Business }) {
   useEffect(() => {
     lines.forEach((line, index) => {
       const good = matchGood(goods, line?.name ?? "");
-      const allowed = unitsForBase(good?.unit ?? "");
+      const allowed = unitsForGood(good);
       const current = line?.unit ?? "";
       if (allowed.includes(current)) return;
       const next = allowed[0] ?? "";
@@ -180,7 +180,7 @@ export default function SaleCenter({ business }: { business: Business }) {
   /** Counts a row the other way: kgs becomes tons, pieces becomes dozens, and back. */
   function toggleUnit(index: number) {
     const line = lines[index];
-    const allowed = unitsForBase(matchGood(goods, line?.name ?? "")?.unit ?? "");
+    const allowed = unitsForGood(matchGood(goods, line?.name ?? ""));
     if (allowed.length < 2) return;
     const next = allowed[(allowed.indexOf(line?.unit ?? "") + 1) % allowed.length] ?? allowed[0];
     setValue(`items.${index}.unit`, next ?? "", { shouldValidate: true });
@@ -365,7 +365,7 @@ export default function SaleCenter({ business }: { business: Business }) {
                 <UnitField
                   index={index}
                   unit={lines[index]?.unit ?? ""}
-                  options={unitsForBase(matchGood(goods, lines[index]?.name ?? "")?.unit ?? "")}
+                  options={unitsForGood(matchGood(goods, lines[index]?.name ?? ""))}
                   onToggle={toggleUnit}
                 />
                 <LineInput
