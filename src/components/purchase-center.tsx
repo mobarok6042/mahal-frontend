@@ -1,12 +1,12 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { SelectField, TextField, primaryButtonClass } from "@/components/text-field";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
-import { UNIT_NOTE, UNIT_OPTIONS } from "@/lib/units";
+import { PRODUCT_KIND_OPTIONS, UNIT_NOTE, unitsForKind } from "@/lib/units";
 import {
   PHOTO_MAX_BYTES,
   PHOTO_TYPES,
@@ -45,12 +45,25 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
     formState: { errors, isSubmitting },
   } = useForm<PurchaseFormValues>({
     resolver: zodResolver(purchaseFormSchema),
-    defaultValues: { name: "", quantity: "", unit: "", unitPrice: "", date: todayKey() },
+    defaultValues: { name: "", kind: "", quantity: "", unit: "", unitPrice: "", date: todayKey() },
   });
 
   const quantity = useWatch({ control, name: "quantity" });
   const unitPrice = useWatch({ control, name: "unitPrice" });
   const totalMinor = purchaseTotalMinor(quantity ?? "", unitPrice ?? "");
+
+  // What the product is decides how it can be counted: grain by weight, liquid by volume, packages by the item.
+  const kind = useWatch({ control, name: "kind" }) ?? "";
+  const unitOptions = unitsForKind(kind).map((unit) => ({ value: unit, label: unit }));
+  const kindField = register("kind");
+
+  /** Picking a type replaces the unit list, so the unit is set again from the new list. */
+  function handleKind(event: ChangeEvent<HTMLSelectElement>) {
+    void kindField.onChange(event);
+    const units = unitsForKind(event.target.value);
+    // A liquid has only one unit, so it needs no choosing.
+    setValue("unit", units.length === 1 ? units[0] : "", { shouldValidate: false });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -93,7 +106,15 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
         `Saved ${result.purchase.name}: ${formatMoney(result.purchase.totalMinor, currency)}.`,
       );
       // Keep the unit and date, since they are often the same across a delivery.
-      reset({ name: "", quantity: "", unit: values.unit, unitPrice: "", date: values.date, photo: undefined });
+      reset({
+        name: "",
+        kind: values.kind,
+        quantity: "",
+        unit: values.unit,
+        unitPrice: "",
+        date: values.date,
+        photo: undefined,
+      });
       setPreview(null);
       setFileKey((n) => n + 1);
       loadRecent();
@@ -141,6 +162,24 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
           <div className="md:col-span-2">
             <TextField id="purchase-name" label="Item name" autoComplete="off" error={errors.name?.message} {...register("name")} />
           </div>
+          <SelectField
+            id="purchase-kind"
+            label="What is it?"
+            placeholder="Choose a type"
+            options={PRODUCT_KIND_OPTIONS}
+            error={errors.kind?.message}
+            {...kindField}
+            onChange={handleKind}
+          />
+          <SelectField
+            id="purchase-unit"
+            label="Unit"
+            placeholder={kind ? "Choose a unit" : "Choose a type first"}
+            options={unitOptions}
+            disabled={unitOptions.length === 0}
+            error={errors.unit?.message}
+            {...register("unit")}
+          />
           <TextField
             id="purchase-quantity"
             label="Quantity"
@@ -148,14 +187,6 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
             placeholder="0"
             error={errors.quantity?.message}
             {...register("quantity")}
-          />
-          <SelectField
-            id="purchase-unit"
-            label="Unit"
-            placeholder="Choose a unit"
-            options={UNIT_OPTIONS}
-            error={errors.unit?.message}
-            {...register("unit")}
           />
           <TextField
             id="purchase-price"

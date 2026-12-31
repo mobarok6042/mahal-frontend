@@ -1,12 +1,14 @@
 import { z } from "zod";
-import { unitSchema } from "@/lib/units";
+import { productKindSchema, unitSchema, unitsForKind } from "@/lib/units";
 
 /** Photo limit before encoding. Base64 adds about a third, which stays under the API's limit. */
 export const PHOTO_MAX_BYTES = 500 * 1024;
 export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
-export const purchaseFormSchema = z.object({
+export const purchaseFields = {
   name: z.string().trim().min(1, "Enter the item name.").max(120, "Name must be 120 characters or fewer."),
+  /** What the product is, which decides the units it can be bought in. */
+  kind: productKindSchema,
   quantity: z
     .string()
     .trim()
@@ -23,14 +25,24 @@ export const purchaseFormSchema = z.object({
     .refine((file) => (PHOTO_TYPES as readonly string[]).includes(file.type), "Use a JPEG, PNG or WebP image.")
     .refine((file) => file.size <= PHOTO_MAX_BYTES, "Photo must be under 500 KB.")
     .optional(),
+};
+
+export const purchaseFormSchema = z.object(purchaseFields).superRefine((values, ctx) => {
+  // The unit list follows the kind, so a mismatch means the kind changed after the unit was chosen.
+  if (!values.kind || unitsForKind(values.kind).includes(values.unit)) return;
+  ctx.addIssue({
+    code: "custom",
+    path: ["unit"],
+    message: `A ${values.kind} is counted in ${unitsForKind(values.kind).join(", ")}.`,
+  });
 });
 
 export type PurchaseFormValues = z.infer<typeof purchaseFormSchema>;
 
 /** Same rounding as the API: quantity in thousandths, price in cents, total rounded half up. */
 export function purchaseTotalMinor(quantity: string, unitPrice: string): number | null {
-  if (!purchaseFormSchema.shape.quantity.safeParse(quantity).success) return null;
-  if (!purchaseFormSchema.shape.unitPrice.safeParse(unitPrice).success) return null;
+  if (!purchaseFields.quantity.safeParse(quantity).success) return null;
+  if (!purchaseFields.unitPrice.safeParse(unitPrice).success) return null;
   const quantityMilli = Math.round(Number(quantity) * 1000);
   const unitPriceMinor = Math.round(Number(unitPrice) * 100);
   return Math.round((quantityMilli * unitPriceMinor) / 1000);
@@ -81,6 +93,7 @@ export async function createPurchase(values: PurchaseFormValues): Promise<Create
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       name: values.name,
+      kind: values.kind,
       quantity: values.quantity,
       unit: values.unit,
       unitPrice: values.unitPrice,
