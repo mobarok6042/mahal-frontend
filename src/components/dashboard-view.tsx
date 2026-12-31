@@ -260,7 +260,7 @@ function BusinessDashboard({ business, userName }: { business: Business; userNam
       <div className="flex flex-col gap-5 md:flex-row md:gap-6">
         <DashboardNav active={section} onSelect={setSection} />
         <div className="min-w-0 flex-1">
-          <DashboardMetrics section={section} />
+          <DashboardMetrics section={section} onSection={setSection} />
         </div>
       </div>
     </div>

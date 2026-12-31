@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { SelectField, TextField, primaryButtonClass } from "@/components/text-field";
 import { formatDateTime, formatMoney, formatQuantity } from "@/lib/dashboard";
 import { PRODUCT_KIND_OPTIONS, UNIT_NOTE, unitsForKind } from "@/lib/units";
+import type { PurchasePrefill } from "@/lib/goods";
 import {
   PHOTO_MAX_BYTES,
   PHOTO_TYPES,
@@ -26,8 +27,17 @@ function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-/** Form to record goods bought from a supplier, with the latest purchases below it. */
-export default function PurchaseCenter({ currency }: { currency: string }) {
+/**
+ * Form to record goods bought from a supplier, with the latest purchases below it.
+ * `prefill` starts the form on a good already bought, for a new batch of it.
+ */
+export default function PurchaseCenter({
+  currency,
+  prefill,
+}: {
+  currency: string;
+  prefill?: PurchasePrefill | null;
+}) {
   const [recent, setRecent] = useState<PurchaseRecord[] | null>(null);
   const [recentFailed, setRecentFailed] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -45,7 +55,15 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
     formState: { errors, isSubmitting },
   } = useForm<PurchaseFormValues>({
     resolver: zodResolver(purchaseFormSchema),
-    defaultValues: { name: "", kind: "", quantity: "", unit: "", piecesPerBox: "", unitPrice: "", date: todayKey() },
+    defaultValues: {
+      name: prefill?.name ?? "",
+      kind: prefill?.kind ?? "",
+      quantity: "",
+      unit: prefill?.unit ?? "",
+      piecesPerBox: prefill?.piecesPerBox ?? "",
+      unitPrice: "",
+      date: todayKey(),
+    },
   });
 
   const quantity = useWatch({ control, name: "quantity" });
@@ -146,6 +164,12 @@ export default function PurchaseCenter({ currency }: { currency: string }) {
         <h2 id="record-purchase-title" className={labelClass}>
           Record a purchase
         </h2>
+        {prefill ? (
+          <p className="mt-2 text-sm text-white/80">
+            A new batch of <span className="font-semibold text-white">{prefill.name}</span>. Enter what this
+            delivery cost and how much of it arrived.
+          </p>
+        ) : null}
 
         <form
           noValidate

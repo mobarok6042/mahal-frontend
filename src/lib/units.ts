@@ -34,6 +34,12 @@ export const productKindSchema = z
   .string()
   .refine((value) => Object.hasOwn(PRODUCT_KINDS, value), "Choose what the product is.");
 
+/** The kind a unit belongs to, for filling the purchase form in from a good. Empty for an unknown unit. */
+export function kindForUnit(unit: string): string {
+  const kinds = Object.keys(PRODUCT_KINDS) as ProductKind[];
+  return kinds.find((kind) => (PRODUCT_KINDS[kind].units as readonly string[]).includes(unit)) ?? "";
+}
+
 /** The units a good of this kind is counted in. Empty when no kind has been chosen yet. */
 export function unitsForKind(kind: string): readonly string[] {
   return Object.hasOwn(PRODUCT_KINDS, kind) ? PRODUCT_KINDS[kind as ProductKind].units : [];

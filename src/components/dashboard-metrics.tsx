@@ -16,7 +16,8 @@ import {
   type DashboardSummary,
 } from "@/lib/dashboard";
 import { categoryLabel } from "@/lib/expenses";
-import { fetchGoods, type GoodsItem } from "@/lib/goods";
+import { fetchGoods, removeGood, type GoodsItem, type PurchasePrefill } from "@/lib/goods";
+import { kindForUnit } from "@/lib/units";
 import SalesReport from "@/components/sales-report";
 
 const cardClass = "rounded-xl border border-white/15 bg-black/20 p-4";
@@ -28,7 +29,16 @@ const buttonClass =
  * Figures for the selected dashboard section. The data loads once and stays mounted,
  * so switching sections does not refetch. Refreshes keep the previous numbers on screen, dimmed.
  */
-export default function DashboardMetrics({ section }: { section: DashboardSection }) {
+export default function DashboardMetrics({
+  section,
+  onSection,
+}: {
+  section: DashboardSection;
+  /** Lets a section send the owner to another one, for "New batch" on the stocks page. */
+  onSection: (section: DashboardSection) => void;
+}) {
+  // The good a new batch is being recorded for, and a key so each click starts the form again.
+  const [batch, setBatch] = useState<{ prefill: PurchasePrefill; key: number } | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -85,8 +95,17 @@ export default function DashboardMetrics({ section }: { section: DashboardSectio
       {section === "performance" ? <PerformanceSection summary={summary} /> : null}
       {section === "expenses" ? <ExpensesSection currency={summary.currency} onSaved={refresh} /> : null}
       {section === "sell" ? <SellSection summary={summary} /> : null}
-      {section === "stocks" ? <StocksSection summary={summary} /> : null}
-      {section === "purchase" ? <PurchaseSection summary={summary} /> : null}
+      {section === "stocks" ? (
+        <StocksSection
+          summary={summary}
+          onChanged={refresh}
+          onNewBatch={(prefill) => {
+            setBatch((current) => ({ prefill, key: (current?.key ?? 0) + 1 }));
+            onSection("purchase");
+          }}
+        />
+      ) : null}
+      {section === "purchase" ? <PurchaseSection summary={summary} batch={batch} /> : null}
       {section === "reports" ? <SalesReport currency={summary.currency} /> : null}
     </div>
   );
@@ -191,7 +210,15 @@ function SellSection({ summary }: { summary: DashboardSummary }) {
   );
 }
 
-function StocksSection({ summary }: { summary: DashboardSummary }) {
+function StocksSection({
+  summary,
+  onChanged,
+  onNewBatch,
+}: {
+  summary: DashboardSummary;
+  onChanged: () => void;
+  onNewBatch: (prefill: PurchasePrefill) => void;
+}) {
   const { currency, stock, lowStock } = summary;
 
   return (
@@ -233,18 +260,31 @@ function StocksSection({ summary }: { summary: DashboardSummary }) {
         )}
       </section>
 
-      <GoodsTable currency={currency} />
+      <GoodsTable currency={currency} onChanged={onChanged} onNewBatch={onNewBatch} />
     </>
   );
 }
 
 /**
  * Every good the business has bought: its photo and name, when it was last bought and at what price,
- * how much has been bought in all, and how much is left.
+ * how much has been bought in all, and how much is left. A good that has run out stays on the list,
+ * marked, until the owner removes it.
  */
-function GoodsTable({ currency }: { currency: string }) {
+function GoodsTable({
+  currency,
+  onChanged,
+  onNewBatch,
+}: {
+  currency: string;
+  onChanged: () => void;
+  onNewBatch: (prefill: PurchasePrefill) => void;
+}) {
   const [goods, setGoods] = useState<GoodsItem[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [removeFailed, setRemoveFailed] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -258,7 +298,35 @@ function GoodsTable({ currency }: { currency: string }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
+
+  async function remove(good: GoodsItem) {
+    setRemoving(good.id);
+    setRemoveFailed(null);
+    const ok = await removeGood(good.id);
+    setRemoving(null);
+    if (!ok) {
+      setRemoveFailed(`${good.name} could not be removed. Try again.`);
+      return;
+    }
+    setConfirming(null);
+    setReloadKey((n) => n + 1);
+    // The stock value and product count on this page change with it.
+    onChanged();
+  }
+
+  /** Starts a purchase of this good again, in the unit it was last bought in. */
+  function newBatch(good: GoodsItem) {
+    const unit = good.lastPurchaseUnit ?? good.unit;
+    onNewBatch({
+      name: good.name,
+      kind: kindForUnit(unit),
+      unit,
+      piecesPerBox: unit === "boxes" && good.piecesPerBox ? String(good.piecesPerBox) : "",
+    });
+  }
+
+  const finished = (goods ?? []).filter((good) => good.leftMilli === 0);
 
   return (
     <section aria-labelledby="goods-title" className={cardClass}>
@@ -274,75 +342,151 @@ function GoodsTable({ currency }: { currency: string }) {
       ) : goods.length === 0 ? (
         <p className="mt-2 text-sm text-white/70">Nothing bought yet. Record a purchase to see it here.</p>
       ) : (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-160 border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-white/15 text-[11px] uppercase tracking-wide text-white/60">
-                <th scope="col" className="py-2 font-medium">
-                  <span className="sr-only">Photo</span>
-                </th>
-                <th scope="col" className="py-2 font-medium">Product</th>
-                <th scope="col" className="py-2 font-medium">Last bought</th>
-                <th scope="col" className="py-2 text-right font-medium">Buying price</th>
-                <th scope="col" className="py-2 text-right font-medium">Bought</th>
-                <th scope="col" className="py-2 text-right font-medium">Left</th>
-              </tr>
-            </thead>
-            <tbody>
-              {goods.map((good) => (
-                <tr key={good.id} className="border-b border-white/10">
-                  <td className="w-12 py-2">
-                    {good.photoUrl ? (
-                      <Image
-                        src={good.photoUrl}
-                        alt={`Photo of ${good.name}`}
-                        width={40}
-                        height={40}
-                        unoptimized
-                        className="h-10 w-10 rounded-md border border-white/20 object-cover"
-                      />
-                    ) : (
-                      <span
-                        aria-hidden="true"
-                        className="flex h-10 w-10 items-center justify-center rounded-md border border-dashed border-white/20 text-[10px] text-white/40"
-                      >
-                        No photo
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-2 font-semibold">{good.name}</td>
-                  <td className="py-2 text-xs text-white/80">
-                    {good.lastBoughtOn ? formatDayKey(good.lastBoughtOn, "long") : "Before stock was tracked"}
-                  </td>
-                  <td className="py-2 text-right tabular-nums">
-                    {good.lastUnitPriceMinor === null ? (
-                      <span className="text-white/50">—</span>
-                    ) : (
-                      <>
-                        {formatMoney(good.lastUnitPriceMinor, currency)}
-                        <span className="text-white/60"> / {good.lastPurchaseUnit}</span>
-                      </>
-                    )}
-                  </td>
-                  <td className="py-2 text-right tabular-nums">{formatQuantity(good.boughtMilli, good.unit)}</td>
-                  <td className="py-2 text-right tabular-nums">
-                    {good.leftMilli === null ? (
-                      <span className="text-white/50">Not tracked</span>
-                    ) : (
-                      formatQuantity(good.leftMilli, good.unit)
-                    )}
-                  </td>
+        <>
+          {finished.length > 0 ? (
+            <p
+              role="status"
+              className="mt-3 rounded-lg border border-amber-300/40 bg-amber-300/10 px-3 py-2 text-sm text-amber-100"
+            >
+              <span className="font-semibold">Out of stock:</span>{" "}
+              {finished.map((good) => good.name).join(", ")}.{" "}
+              {finished.length === 1
+                ? "It stays on this list until you remove it. Buy a new batch to pick it up again."
+                : "They stay on this list until you remove them. Buy a new batch to pick them up again."}
+            </p>
+          ) : null}
+          {removeFailed ? (
+            <p role="alert" className="mt-3 text-sm text-amber-100">
+              {removeFailed}
+            </p>
+          ) : null}
+
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-200 border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-white/15 text-[11px] uppercase tracking-wide text-white/60">
+                  <th scope="col" className="py-2 font-medium">
+                    <span className="sr-only">Photo</span>
+                  </th>
+                  <th scope="col" className="py-2 font-medium">Product</th>
+                  <th scope="col" className="py-2 font-medium">Last bought</th>
+                  <th scope="col" className="py-2 text-right font-medium">Buying price</th>
+                  <th scope="col" className="py-2 text-right font-medium">Bought</th>
+                  <th scope="col" className="py-2 text-right font-medium">Left</th>
+                  <th scope="col" className="py-2 text-right font-medium">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {goods.map((good) => (
+                  <tr key={good.id} className="border-b border-white/10">
+                    <td className="w-12 py-2">
+                      {good.photoUrl ? (
+                        <Image
+                          src={good.photoUrl}
+                          alt={`Photo of ${good.name}`}
+                          width={40}
+                          height={40}
+                          unoptimized
+                          className="h-10 w-10 rounded-md border border-white/20 object-cover"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="flex h-10 w-10 items-center justify-center rounded-md border border-dashed border-white/20 text-[10px] text-white/40"
+                        >
+                          No photo
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 font-semibold">{good.name}</td>
+                    <td className="py-2 text-xs text-white/80">
+                      {good.lastBoughtOn ? formatDayKey(good.lastBoughtOn, "long") : "Before stock was tracked"}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">
+                      {good.lastUnitPriceMinor === null ? (
+                        <span className="text-white/50">—</span>
+                      ) : (
+                        <>
+                          {formatMoney(good.lastUnitPriceMinor, currency)}
+                          <span className="text-white/60"> / {good.lastPurchaseUnit}</span>
+                        </>
+                      )}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">{formatQuantity(good.boughtMilli, good.unit)}</td>
+                    <td className="py-2 text-right tabular-nums">
+                      {good.leftMilli === null ? (
+                        <span className="text-white/50">Not tracked</span>
+                      ) : good.leftMilli === 0 ? (
+                        <span className="rounded-md bg-amber-300/15 px-2 py-0.5 text-xs font-semibold text-amber-100">
+                          Out of stock
+                        </span>
+                      ) : (
+                        formatQuantity(good.leftMilli, good.unit)
+                      )}
+                    </td>
+                    <td className="py-2 text-right">
+                      {confirming === good.id ? (
+                        <span className="flex flex-wrap items-center justify-end gap-2">
+                          <span className="text-xs text-white/80">
+                            Remove {good.name}?
+                            {good.leftMilli ? ` This writes off ${formatQuantity(good.leftMilli, good.unit)} on hand.` : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => remove(good)}
+                            disabled={removing === good.id}
+                            className={buttonClass}
+                          >
+                            {removing === good.id ? "Removing…" : "Remove"}
+                          </button>
+                          <button type="button" onClick={() => setConfirming(null)} className={buttonClass}>
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <span className="flex flex-wrap items-center justify-end gap-2">
+                          <button type="button" onClick={() => newBatch(good)} className={buttonClass}>
+                            New batch
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRemoveFailed(null);
+                              setConfirming(good.id);
+                            }}
+                            aria-label={`Remove ${good.name} from your goods`}
+                            className={buttonClass}
+                          >
+                            Remove
+                          </button>
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-white/60">
+            Removing a good takes it off this list and off the sell center. Purchases and sales already
+            recorded are kept, and buying it again brings it back.
+          </p>
+        </>
       )}
     </section>
   );
 }
 
-function PurchaseSection({ summary }: { summary: DashboardSummary }) {
+function PurchaseSection({
+  summary,
+  batch,
+}: {
+  summary: DashboardSummary;
+  /** Set when the owner asked for a new batch of a good on the stocks page. */
+  batch: { prefill: PurchasePrefill; key: number } | null;
+}) {
   const { currency, purchases } = summary;
 
   return (
@@ -355,7 +499,8 @@ function PurchaseSection({ summary }: { summary: DashboardSummary }) {
         />
       </ul>
 
-      <PurchaseCenter currency={currency} />
+      {/* The key starts the form again, so a second "New batch" refills it even from the same page. */}
+      <PurchaseCenter key={batch?.key ?? 0} currency={currency} prefill={batch?.prefill} />
     </>
   );
 }
