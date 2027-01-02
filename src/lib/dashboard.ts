@@ -16,6 +16,17 @@ export type DashboardSummary = {
   recentSales: { id: string; invoiceNo: string; customerName: string | null; totalMinor: number; createdAt: string }[];
   recentExpenses: { id: string; title: string; category: string; amountMinor: number; businessDate: string }[];
   purchases: { openOrders: number };
+  /**
+   * What sold this month, biggest earner first, as a share of the month's revenue. Products past the
+   * first few are added up as one "Other" row, so the rows always sum to the month.
+   */
+  productMix: {
+    name: string;
+    revenueMinor: number;
+    /** Quantity sold, in thousandths of `unit`. Null where it cannot be added up in one unit. */
+    quantityMilli: number | null;
+    unit: string | null;
+  }[];
   revenueByDay: { date: string; revenueMinor: number }[];
 };
 

@@ -5,6 +5,7 @@ import ExpenseCenter from "@/components/expense-center";
 import PurchaseCenter from "@/components/purchase-center";
 import Image from "next/image";
 import Link from "next/link";
+import ProductMixChart from "@/components/product-mix-chart";
 import RevenueChart from "@/components/revenue-chart";
 import {
   fetchDashboardSummary,
@@ -119,7 +120,7 @@ export default function DashboardMetrics({
 }
 
 function PerformanceSection({ summary }: { summary: DashboardSummary }) {
-  const { currency, today, month, revenueByDay } = summary;
+  const { currency, today, month, productMix, revenueByDay } = summary;
   const margin =
     month.revenueMinor > 0 ? `${Math.round((month.grossProfitMinor / month.revenueMinor) * 100)}% margin` : "No sales this month";
 
@@ -172,6 +173,10 @@ function PerformanceSection({ summary }: { summary: DashboardSummary }) {
 
       <section aria-label="Revenue chart" className={cardClass}>
         <RevenueChart points={revenueByDay} currency={currency} />
+      </section>
+
+      <section aria-label="What sold this month" className={cardClass}>
+        <ProductMixChart rows={productMix} currency={currency} />
       </section>
     </>
   );
